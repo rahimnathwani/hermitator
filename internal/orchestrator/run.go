@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/rahimnathwani/hermitator/internal/ids"
+	"github.com/rahimnathwani/hermitator/internal/im"
 	"github.com/rahimnathwani/hermitator/internal/media"
 	"github.com/rahimnathwani/hermitator/internal/sandbox"
 	"github.com/rahimnathwani/hermitator/internal/spool"
@@ -58,7 +59,7 @@ const systemPrompt = `You are running inside hermitator: an isolated Linux machi
 - A table, chart or diagram wider than a phone screen is unreadable in WhatsApp. Render it to an image instead (HTML or Mermaid through Playwright), look at it, and send it with whatsapp-send.
 - Each message starts you afresh in the same conversation, so anything you install or configure is loaded from the next message, not this one; say so when you install something. Add MCP servers for the whole machine (claude mcp add --scope user ...), not in a project .mcp.json, which needs approval you cannot give here. A server that signs in through a browser cannot sign in from here: tell the user to open your Terminal tab on the hermitator page, run claude, and sign in with /mcp.`
 
-func (m *Manager) agentPrompt(spec *sandbox.Spec, loc *time.Location, last Message) string {
+func (m *Manager) agentPrompt(spec *sandbox.Spec, loc *time.Location, last im.Message) string {
 	who := "The user talks to you over WhatsApp."
 	switch {
 	case last.AccountID == "":
@@ -99,7 +100,7 @@ func (m *Manager) agentPrompt(spec *sandbox.Spec, loc *time.Location, last Messa
 
 // runTurn runs one turn for a batch of messages and delivers the reply.
 // It reports whether the sandbox was left running.
-func (m *Manager) runTurn(a *actor, t *activeTurn, batch []Message) bool {
+func (m *Manager) runTurn(a *actor, t *activeTurn, batch []im.Message) bool {
 	ctx, cancel := context.WithTimeout(m.ctx, m.cfg.MaxTurn)
 	defer cancel()
 	last := batch[len(batch)-1]
@@ -111,7 +112,7 @@ func (m *Manager) runTurn(a *actor, t *activeTurn, batch []Message) bool {
 		return false
 	}
 	log := m.log.With("agent", agent.ID, "turn", t.id)
-	key := last.thread(agent.ID)
+	key := threadOf(last, agent.ID)
 	th, err := m.store.Thread(ctx, key)
 	if err != nil {
 		log.Error("load conversation", "err", err)
@@ -338,7 +339,7 @@ func alongside(started []time.Time, loc *time.Location) string {
 // turnChat is where a turn's replies go: the chat of its last message,
 // marked for a scheduled task or background job, quiet when only
 // scheduled runs asked, and quoting the message when that is unclear.
-func (m *Manager) turnChat(batch []Message) chatRef {
+func (m *Manager) turnChat(batch []im.Message) chatRef {
 	last := batch[len(batch)-1]
 	chat := chatRef{m: m, msg: last}
 	switch {
@@ -358,7 +359,7 @@ func (m *Manager) turnChat(batch []Message) chatRef {
 }
 
 // turnRequest is what the guest is asked to run.
-func (m *Manager) turnRequest(ctx context.Context, t *activeTurn, agent *store.Agent, spec *sandbox.Spec, th *store.Thread, batch []Message,
+func (m *Manager) turnRequest(ctx context.Context, t *activeTurn, agent *store.Agent, spec *sandbox.Spec, th *store.Thread, batch []im.Message,
 	creds credentials, prompt string, images []turn.Image, fork bool) turn.Request {
 	last := batch[len(batch)-1]
 	// The agent's clock shows the owner's time, which schedules use too.
@@ -408,7 +409,7 @@ func (m *Manager) releaseHeld(ctx context.Context, held []*store.HeldMessage) {
 	ids := make([]string, len(held))
 	for i, h := range held {
 		ids[i] = h.ID
-		chatRef{m: m, msg: Message{AccountID: h.AccountID, Chat: h.ChatJID, Sender: h.Sender, ID: h.MessageID}}.markRead()
+		chatRef{m: m, msg: im.Message{AccountID: h.AccountID, Chat: h.ChatJID, Sender: h.Sender, ID: h.MessageID}}.markRead()
 	}
 	m.store.Release(ctx, ids)
 }
@@ -539,13 +540,13 @@ func (e *turnEvents) handle(line []byte) {
 // requeueUnsteered stops steering into the turn: messages from now on
 // queue for the next one, and ones that reached the spool but not the
 // harness join them.
-func (m *Manager) requeueUnsteered(a *actor, t *activeTurn, client *spool.Client, last Message) {
+func (m *Manager) requeueUnsteered(a *actor, t *activeTurn, client *spool.Client, last im.Message) {
 	a.call(func(a *actor) error { t.steerTo = ""; return nil })
 	t.steering.Wait()
 	for _, data := range client.Unsteered(t.id) {
 		var s turn.Steer
 		if json.Unmarshal(data, &s) == nil && s.Text != "" {
-			again := Message{AccountID: last.AccountID, Chat: last.Chat, ThreadAccount: last.ThreadAccount, ThreadChat: last.ThreadChat,
+			again := im.Message{AccountID: last.AccountID, Chat: last.Chat, ThreadAccount: last.ThreadAccount, ThreadChat: last.ThreadChat,
 				Sender: last.Sender, Owner: true, Time: time.Now(), Prompt: s.Text}
 			a.do(func(a *actor) { a.enqueue(again) })
 		}
@@ -641,7 +642,7 @@ func (m *Manager) finish(ctx context.Context, chat chatRef, rec *store.Turn, res
 }
 
 // summarizeBatch is a short description of what arrived, for the UI.
-func summarizeBatch(batch []Message) string {
+func summarizeBatch(batch []im.Message) string {
 	var parts []string
 	for _, msg := range batch {
 		if msg.Media != nil {
@@ -656,7 +657,7 @@ func summarizeBatch(batch []Message) string {
 
 // buildPrompt turns a batch of chat messages into one prompt, saving any
 // attachments into the sandbox's inbox.
-func (m *Manager) buildPrompt(ctx context.Context, spec *sandbox.Spec, batch []Message) (string, []turn.Image) {
+func (m *Manager) buildPrompt(ctx context.Context, spec *sandbox.Spec, batch []im.Message) (string, []turn.Image) {
 	// Messages are labelled with their sender whenever there is anyone but
 	// the owner to tell apart. That also means nobody else's message can
 	// start with a slash and be taken as a harness command.
@@ -710,7 +711,7 @@ func (m *Manager) buildPrompt(ctx context.Context, spec *sandbox.Spec, batch []M
 	return strings.Join(parts, "\n\n"), images
 }
 
-func (m *Manager) saveMedia(ctx context.Context, spec *sandbox.Spec, msg Message, seq int) (string, *turn.Image) {
+func (m *Manager) saveMedia(ctx context.Context, spec *sandbox.Spec, msg im.Message, seq int) (string, *turn.Image) {
 	md := msg.Media
 	data, err := md.Fetch(ctx)
 	if err != nil {
@@ -926,7 +927,7 @@ func (m *Manager) originChat(ctx context.Context, agentID, turnID string, def ch
 	if err != nil || route.AgentID != agentID {
 		return def
 	}
-	return chatRef{m: m, msg: Message{AccountID: rec.AccountID, Chat: rec.ChatJID}, redact: def.redact}
+	return chatRef{m: m, msg: im.Message{AccountID: rec.AccountID, Chat: rec.ChatJID}, redact: def.redact}
 }
 
 // readRegular reads a regular file of at most maxOutboxFile bytes.
@@ -955,7 +956,7 @@ func readRegular(root *os.Root, name string) ([]byte, error) {
 // have no chat; their output is only shown there.
 type chatRef struct {
 	m   *Manager
-	msg Message
+	msg im.Message
 	// prefix starts the agent's messages: a scheduled task's name.
 	prefix string
 	// quiet allows a reply of NO_REPLY, which sends nothing: the turn
@@ -964,7 +965,7 @@ type chatRef struct {
 	// redact keeps secret values out of what the agent sends.
 	redact redactor
 	// quote, when set, is the message the next text sent attaches to.
-	quote *Quote
+	quote *im.Quote
 	// note is the turn's progress message, if it has one yet.
 	note *progressNote
 }
@@ -1057,7 +1058,7 @@ func (n *progressNote) finish(chat chatRef, rec *store.Turn) {
 
 // quoteOf is the quote for a reply to msg, or nil for a message that
 // cannot be quoted (one from a scheduled task, or the web console).
-func quoteOf(msg Message) *Quote {
+func quoteOf(msg im.Message) *im.Quote {
 	if msg.ID == "" || msg.AccountID == "" {
 		return nil
 	}
@@ -1065,7 +1066,7 @@ func quoteOf(msg Message) *Quote {
 	if msg.Media != nil && text == "" {
 		text = "[" + msg.Media.Kind + "]"
 	}
-	return &Quote{MessageID: msg.ID, Sender: msg.Sender, Text: clip(text, 200)}
+	return &im.Quote{MessageID: msg.ID, Sender: msg.Sender, Text: clip(text, 200)}
 }
 
 func (c chatRef) ok() bool { return c.msg.AccountID != "" && c.msg.Chat != "" }
@@ -1219,7 +1220,7 @@ func (m *Manager) tellInterrupted(turns []*store.Turn) {
 
 // retry runs the last turn in this chat again, if it did not succeed; it
 // reports whether it queued one.
-func (m *Manager) retry(ctx context.Context, agentID string, msg Message, reply func(string)) bool {
+func (m *Manager) retry(ctx context.Context, agentID string, msg im.Message, reply func(string)) bool {
 	last, err := m.store.LastChatTurn(ctx, agentID, msg.AccountID, msg.Chat)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
@@ -1255,7 +1256,7 @@ func (m *Manager) retry(ctx context.Context, agentID string, msg Message, reply 
 
 // steer passes a message to the running turn: the harness reads it from
 // the spool and takes it in as it works.
-func (m *Manager) steer(agentID string, t *activeTurn, seq int, msg Message) {
+func (m *Manager) steer(agentID string, t *activeTurn, seq int, msg im.Message) {
 	ctx := m.ctx
 	ag, err := m.store.Agent(ctx, agentID)
 	if err != nil {
@@ -1267,7 +1268,7 @@ func (m *Manager) steer(agentID string, t *activeTurn, seq int, msg Message) {
 	}
 	chat := chatRef{m: m, msg: msg}
 	chat.markRead()
-	text, _ := m.buildPrompt(ctx, spec, []Message{msg})
+	text, _ := m.buildPrompt(ctx, spec, []im.Message{msg})
 	if text == "" {
 		return
 	}
@@ -1279,12 +1280,12 @@ func (m *Manager) steer(agentID string, t *activeTurn, seq int, msg Message) {
 	}
 	chat.react("👀")
 	m.answered(msg)
-	m.hub.publish(agentID, UIEvent{Kind: "steer", TurnID: t.id, Input: summarizeBatch([]Message{msg})})
+	m.hub.publish(agentID, UIEvent{Kind: "steer", TurnID: t.id, Input: summarizeBatch([]im.Message{msg})})
 }
 
 // answered marks chat messages as taken by a turn, so a restart does not
 // hand them over again.
-func (m *Manager) answered(msgs ...Message) {
+func (m *Manager) answered(msgs ...im.Message) {
 	for _, msg := range msgs {
 		if msg.AccountID != "" && msg.ID != "" {
 			m.store.InboundDone(m.ctx, msg.AccountID, msg.ID)
@@ -1329,7 +1330,7 @@ type stallState struct {
 
 // historyNote points the agent at its earlier conversations and, where
 // the chat keeps one, at its history file.
-func (m *Manager) historyNote(ctx context.Context, spec *sandbox.Spec, ag *store.Agent, last Message) string {
+func (m *Manager) historyNote(ctx context.Context, spec *sandbox.Spec, ag *store.Agent, last im.Message) string {
 	var b strings.Builder
 	b.WriteString("\n- A long conversation is summarised before you sleep, and the summary keeps little of what tools showed you. When you learn something that will matter later (a cause found, a value, where something lives), say it in a few words in your reply.")
 	b.WriteString("\n- Each chat you are in has a conversation of its own; this one is with this chat only. Files on this machine, and your memory file, are shared by all of them.")
@@ -1346,7 +1347,7 @@ func (m *Manager) historyNote(ctx context.Context, spec *sandbox.Spec, ag *store
 	} else {
 		b.WriteString(" Search them when someone refers to something from before.")
 	}
-	if key := last.thread(ag.ID); key.AccountID != "" {
+	if key := threadOf(last, ag.ID); key.AccountID != "" {
 		if route, err := m.store.Route(ctx, key.AccountID, key.ChatJID); err == nil && route.History {
 			fmt.Fprintf(&b, "\n- Everything said in this chat since its history was turned on, other people's messages included, is in %s; hermitator-guest recall searches it too.",
 				path.Join(m.rt.GuestShared(spec), historyFile(route)))
@@ -1387,7 +1388,7 @@ func (m *Manager) newGuest(spec *sandbox.Spec) bool {
 // recordFailed records a turn that could not run and had no chat to say
 // so in, so one nobody was watching (from the web console, or a new
 // agent's setup) still shows on the agent's page why it did not run.
-func (m *Manager) recordFailed(ctx context.Context, id string, agent *store.Agent, batch []Message, why string) {
+func (m *Manager) recordFailed(ctx context.Context, id string, agent *store.Agent, batch []im.Message, why string) {
 	var input []string
 	for _, msg := range batch {
 		input = append(input, msg.Text)

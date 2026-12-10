@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/rahimnathwani/hermitator/internal/ids"
+	"github.com/rahimnathwani/hermitator/internal/im"
 	"github.com/rahimnathwani/hermitator/internal/store"
 	"github.com/rahimnathwani/hermitator/internal/turn"
 	"github.com/rahimnathwani/hermitator/internal/wamd"
@@ -79,7 +80,7 @@ func (s *sentReplies) find(chat, id string) (string, bool) {
 var renderReactions = map[string]bool{"🖼": true, "📷": true, "📸": true}
 
 // renderCommand handles /md: which reply, and in what form.
-func (m *Manager) renderCommand(ctx context.Context, agentID string, chat chatRef, msg Message, arg string) {
+func (m *Manager) renderCommand(ctx context.Context, agentID string, chat chatRef, msg im.Message, arg string) {
 	kind := strings.ToLower(strings.TrimSpace(arg))
 	switch kind {
 	case "", "auto":

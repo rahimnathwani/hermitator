@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/rahimnathwani/hermitator/internal/ids"
+	"github.com/rahimnathwani/hermitator/internal/im"
 	"github.com/rahimnathwani/hermitator/internal/media"
 	"github.com/rahimnathwani/hermitator/internal/sandbox"
 	"github.com/rahimnathwani/hermitator/internal/store"
@@ -48,7 +49,7 @@ func (m *Manager) LinkCode(ctx context.Context, agentID string, fresh bool) (str
 // one of the owner's numbers goes to the account's fallback agent, if it
 // has one. Everything else, including strangers messaging an agent's
 // number, is ignored.
-func (m *Manager) HandleMessage(ctx context.Context, msg Message) (queued bool) {
+func (m *Manager) HandleMessage(ctx context.Context, msg im.Message) (queued bool) {
 	acct, err := m.store.Account(ctx, msg.AccountID)
 	if err != nil {
 		return false
@@ -58,7 +59,7 @@ func (m *Manager) HandleMessage(ctx context.Context, msg Message) (queued bool) 
 
 	// A command sent as a reply is still a command; the quote and anything
 	// it brought along are for the agent.
-	cmd, isCmd := ParseCommand(msg.typed())
+	cmd, isCmd := ParseCommand(msg.Typed())
 	isCmd = isCmd && (msg.Media == nil || msg.Media.Quoted)
 	if isCmd && cmd.Name == "link" {
 		// A valid code proves its sender can see the agent's page, so it
@@ -112,7 +113,7 @@ func (m *Manager) HandleMessage(ctx context.Context, msg Message) (queued bool) 
 	}
 	if owner && (msg.Media == nil || msg.Media.Quoted) {
 		if ag, err := m.store.Agent(ctx, agentID); err == nil {
-			if text, ok := NotACommand(msg.typed(), harnessName(ag.Harness)); ok {
+			if text, ok := NotACommand(msg.Typed(), harnessName(ag.Harness)); ok {
 				reply(text)
 				return false
 			}
@@ -174,7 +175,7 @@ func (g *linkGuard) fail(sender string) {
 	g.failures[sender] = append(g.failures[sender], time.Now())
 }
 
-func (m *Manager) link(ctx context.Context, acct *store.Account, msg Message, arg string, owner bool, reply func(string)) {
+func (m *Manager) link(ctx context.Context, acct *store.Account, msg im.Message, arg string, owner bool, reply func(string)) {
 	who := msg.Sender
 	code := arg
 	if !owner && m.links.blocked(who) {
@@ -258,7 +259,7 @@ func (m *Manager) agentNamed(ctx context.Context, userID, name string) (*store.A
 }
 
 // agentsText lists the user's agents, and which this chat reaches.
-func (m *Manager) agentsText(ctx context.Context, acct *store.Account, msg Message) string {
+func (m *Manager) agentsText(ctx context.Context, acct *store.Account, msg im.Message) string {
 	agents, _ := m.store.Agents(ctx, acct.UserID)
 	if len(agents) == 0 {
 		return "You have no agents yet; create one in hermitator."
@@ -285,7 +286,7 @@ func (m *Manager) agentsText(ctx context.Context, acct *store.Account, msg Messa
 }
 
 // command runs an owner's command; it reports whether one queued a turn.
-func (m *Manager) command(ctx context.Context, acct *store.Account, agentID string, route *store.Route, msg Message, cmd Command, reply func(string)) (queued bool) {
+func (m *Manager) command(ctx context.Context, acct *store.Account, agentID string, route *store.Route, msg im.Message, cmd Command, reply func(string)) (queued bool) {
 	ag, err := m.store.Agent(ctx, agentID)
 	if err != nil {
 		return false
@@ -306,13 +307,13 @@ func (m *Manager) command(ctx context.Context, acct *store.Account, agentID stri
 	case "usage":
 		reply(m.usageText(ctx, ag))
 	case "plan":
-		reply(m.planText(ag, msg.thread(agentID)))
+		reply(m.planText(ag, threadOf(msg, agentID)))
 	case "sessions":
-		m.sessionsCommand(ctx, ag, msg.thread(agentID), reply)
+		m.sessionsCommand(ctx, ag, threadOf(msg, agentID), reply)
 	case "resume":
-		m.resumeCommand(ctx, ag, msg.thread(agentID), cmd.Arg, reply)
+		m.resumeCommand(ctx, ag, threadOf(msg, agentID), cmd.Arg, reply)
 	case "fork":
-		m.forkCommand(ctx, ag, msg.thread(agentID), reply)
+		m.forkCommand(ctx, ag, threadOf(msg, agentID), reply)
 	case "timezone":
 		m.timezoneCommand(ctx, ag, cmd.Arg, reply)
 	case "sh":
@@ -368,7 +369,7 @@ func (m *Manager) command(ctx context.Context, acct *store.Account, agentID stri
 		}
 		// Only this chat's: a turn in another chat is someone else's
 		// conversation, which /stop all ends too.
-		switch aborted, others := m.AbortIn(msg.thread(agentID)); {
+		switch aborted, others := m.AbortIn(threadOf(msg, agentID)); {
 		case aborted:
 			reply("⏹ Stopping the current turn.")
 		case others > 0:
@@ -377,15 +378,15 @@ func (m *Manager) command(ctx context.Context, acct *store.Account, agentID stri
 			reply("Nothing is running.")
 		}
 	case "new":
-		if err := m.NewSession(ctx, msg.thread(agentID)); err != nil {
+		if err := m.NewSession(ctx, threadOf(msg, agentID)); err != nil {
 			reply("*" + ag.Name + "* is busy. Send /stop first, or wait for it to finish.")
 			return
 		}
 		reply("🧹 The next message starts a fresh conversation. Files in the sandbox are untouched, and /sessions can bring this one back.")
 	case "status":
-		reply(m.statusText(ctx, ag, msg.thread(agentID)))
+		reply(m.statusText(ctx, ag, threadOf(msg, agentID)))
 	case "compact":
-		m.compactCommand(ctx, ag, msg.thread(agentID), reply)
+		m.compactCommand(ctx, ag, threadOf(msg, agentID), reply)
 	case "listen":
 		m.listen(ctx, route, ag, cmd.Arg, reply)
 	case "model":
@@ -402,7 +403,7 @@ func (m *Manager) command(ctx context.Context, acct *store.Account, agentID stri
 		once := msg
 		once.Text, once.Model, once.Effort = text, model, effort
 		if msg.QuotedText != "" {
-			once.Text = QuoteText(msg.QuotedText, text)
+			once.Text = im.QuoteText(msg.QuotedText, text)
 		}
 		// Asking explicitly wakes the agent whatever the chat's settings.
 		m.actor(agentID).do(func(a *actor) { a.enqueue(once) })

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/rahimnathwani/hermitator/internal/ids"
+	"github.com/rahimnathwani/hermitator/internal/im"
 	"github.com/rahimnathwani/hermitator/internal/sandbox"
 	"github.com/rahimnathwani/hermitator/internal/schedule"
 	"github.com/rahimnathwani/hermitator/internal/spool"
@@ -100,7 +101,7 @@ func (m *Manager) startTask(ag *store.Agent, t *store.Task, now time.Time, loc *
 		// say, should know.
 		when += fmt.Sprintf(", %s late: it was due at %s", humanize(late), t.NextRun.In(loc).Format("Mon 15:04"))
 	}
-	msg := Message{
+	msg := im.Message{
 		AccountID: t.AccountID, Chat: t.ChatJID, Owner: true, Time: now, TaskName: t.Name, TaskID: t.ID,
 		Prompt: fmt.Sprintf("[Scheduled task %q, set up by %s on %s, running %s. Do what it asks; your reply goes to this chat. "+
 			"If this time there is nothing worth telling the owner, reply with just %s and nothing is sent.]\n\n%s",
@@ -119,7 +120,7 @@ func (m *Manager) startTask(ag *store.Agent, t *store.Task, now time.Time, loc *
 }
 
 // queueRun queues a scheduled run for its agent's next turn.
-func (m *Manager) queueRun(agentID string, msg Message) {
+func (m *Manager) queueRun(agentID string, msg im.Message) {
 	m.actor(agentID).do(func(a *actor) {
 		// A run still waiting, or still going, makes another pointless:
 		// a long turn would otherwise come out to a pile of them.
@@ -138,7 +139,7 @@ const checkTimeout = 2 * time.Minute
 // something. The check wakes the sandbox, but no model: a watcher that
 // finds nothing costs a restore and a few seconds of memory. A failing
 // check is reported once, until it works again.
-func (m *Manager) runCheck(ag *store.Agent, t *store.Task, msg Message) {
+func (m *Manager) runCheck(ag *store.Agent, t *store.Task, msg im.Message) {
 	m.mu.Lock()
 	busy := m.checking[t.ID]
 	m.checking[t.ID] = true
@@ -161,7 +162,7 @@ func (m *Manager) runCheck(ag *store.Agent, t *store.Task, msg Message) {
 	if err != nil {
 		m.log.Warn("task check failed", "agent", ag.ID, "task", t.ID, "err", err)
 		if !t.CheckFailing {
-			chat := chatRef{m: m, msg: Message{AccountID: t.AccountID, Chat: t.ChatJID}, redact: red}
+			chat := chatRef{m: m, msg: im.Message{AccountID: t.AccountID, Chat: t.ChatJID}, redact: red}
 			chat.send(fmt.Sprintf("⚠️ The check for scheduled task *%s* failed, so it did not run: %s\n\nIt is tried again at the next time; you will hear once it works. /tasks lists it.",
 				t.Name, red.apply(err.Error())))
 			m.store.SetTaskCheckFailing(ctx, t.ID, true)
@@ -170,7 +171,7 @@ func (m *Manager) runCheck(ag *store.Agent, t *store.Task, msg Message) {
 	}
 	if t.CheckFailing {
 		m.store.SetTaskCheckFailing(ctx, t.ID, false)
-		chatRef{m: m, msg: Message{AccountID: t.AccountID, Chat: t.ChatJID}}.send("✅ The check for scheduled task *" + t.Name + "* works again.")
+		chatRef{m: m, msg: im.Message{AccountID: t.AccountID, Chat: t.ChatJID}}.send("✅ The check for scheduled task *" + t.Name + "* works again.")
 	}
 	out := strings.TrimSpace(res.Stdout)
 	if out == "" {
@@ -464,7 +465,7 @@ func (m *Manager) wake(ag *store.Agent, chat chatRef, req turn.HostRequest) turn
 	if name == "" {
 		name = "background job"
 	}
-	msg := Message{AccountID: chat.msg.AccountID, Chat: chat.msg.Chat, Owner: true, Time: now, JobName: name, Prompt: clip(req.Prompt, 6000)}
+	msg := im.Message{AccountID: chat.msg.AccountID, Chat: chat.msg.Chat, Owner: true, Time: now, JobName: name, Prompt: clip(req.Prompt, 6000)}
 	a.do(func(a *actor) { a.enqueue(msg) })
 	return turn.HostAnswer{OK: true, Message: "Reported; a turn will start to tell the user."}
 }
@@ -551,7 +552,7 @@ func (m *Manager) tasksCommand(ctx context.Context, ag *store.Agent, arg string,
 
 // scheduleCommand handles /in, /at and /every: a task set up from the
 // chat, with no model call to turn the request into a schedule.
-func (m *Manager) scheduleCommand(ctx context.Context, ag *store.Agent, msg Message, name, arg string, reply func(string)) {
+func (m *Manager) scheduleCommand(ctx context.Context, ag *store.Agent, msg im.Message, name, arg string, reply func(string)) {
 	req, usage := turn.HostRequest{}, ""
 	switch name {
 	case "in":
@@ -587,7 +588,7 @@ func (m *Manager) scheduleCommand(ctx context.Context, ag *store.Agent, msg Mess
 		// Sent as a reply, the task is about the message replied to; its
 		// name still comes from what was typed.
 		req.Name = clip(strings.Join(strings.Fields(req.Prompt), " "), 60)
-		req.Prompt = QuoteText(msg.QuotedText, strings.TrimSpace(req.Prompt))
+		req.Prompt = im.QuoteText(msg.QuotedText, strings.TrimSpace(req.Prompt))
 	}
 	t, err := m.newTask(ctx, ag, chatRef{m: m, msg: msg}, req, store.TaskByOwner)
 	if err != nil {

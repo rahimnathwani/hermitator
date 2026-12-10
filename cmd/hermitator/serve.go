@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"github.com/rahimnathwani/hermitator/internal/egress"
 	"io/fs"
 	"log/slog"
 	"net"
@@ -19,6 +18,8 @@ import (
 	"syscall"
 	"testing/fstest"
 	"time"
+
+	"github.com/rahimnathwani/hermitator/internal/egress"
 
 	"github.com/rahimnathwani/hermitator/internal/config"
 	"github.com/rahimnathwani/hermitator/internal/gateway"

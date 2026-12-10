@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/rahimnathwani/hermitator/internal/ids"
+	"github.com/rahimnathwani/hermitator/internal/im"
 	"github.com/rahimnathwani/hermitator/internal/sandbox"
 	"github.com/rahimnathwani/hermitator/internal/spool"
 	"github.com/rahimnathwani/hermitator/internal/store"
@@ -23,7 +24,7 @@ type actor struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 
-	pending  []Message
+	pending  []im.Message
 	debounce *time.Timer
 	// turns are the turns running now, one at most per conversation: two
 	// harness processes on one session would corrupt its transcript.
@@ -109,8 +110,8 @@ func (a *actor) call(f func(*actor) error) error {
 	}
 }
 
-func (a *actor) enqueue(msg Message) {
-	if t := a.turns[msg.thread(a.id)]; t != nil && t.steerTo != "" && t.steerTo == chatKey(msg) && msg.steerable() {
+func (a *actor) enqueue(msg im.Message) {
+	if t := a.turns[threadOf(msg, a.id)]; t != nil && t.steerTo != "" && t.steerTo == chatKey(msg) && steerable(msg) {
 		if msg.ID != "" {
 			t.messages = append(t.messages, msg.ID)
 		}
@@ -124,7 +125,7 @@ func (a *actor) enqueue(msg Message) {
 		a.lastActive = time.Now()
 		return
 	}
-	if msg.ID != "" && a.mustWait(msg.thread(a.id)) {
+	if msg.ID != "" && a.mustWait(threadOf(msg, a.id)) {
 		// Behind a turn it may wait a while; say it arrived.
 		msg.Queued = true
 		go chatRef{m: a.m, msg: msg}.react(queuedReaction)
@@ -189,7 +190,7 @@ func (a *actor) startTurn() {
 				return
 			}
 		}
-		i := slices.IndexFunc(a.pending, func(msg Message) bool { return a.turns[msg.thread(a.id)] == nil })
+		i := slices.IndexFunc(a.pending, func(msg im.Message) bool { return a.turns[threadOf(msg, a.id)] == nil })
 		if i < 0 {
 			return
 		}
@@ -201,7 +202,7 @@ func (a *actor) startTurn() {
 // answers one chat, in its conversation; messages from other chats wait
 // for turns of their own.
 func (a *actor) begin(chat string) {
-	var batch, rest []Message
+	var batch, rest []im.Message
 	for _, msg := range a.pending {
 		if chatKey(msg) == chat {
 			batch = append(batch, msg)
@@ -210,7 +211,7 @@ func (a *actor) begin(chat string) {
 		}
 	}
 	a.pending = rest
-	t := &activeTurn{id: ids.New(), key: batch[0].thread(a.id), started: time.Now()}
+	t := &activeTurn{id: ids.New(), key: threadOf(batch[0], a.id), started: time.Now()}
 	for _, msg := range batch {
 		if msg.TaskID != "" {
 			t.tasks = append(t.tasks, msg.TaskID)
@@ -426,13 +427,13 @@ type plan struct {
 	at    time.Time
 }
 
-func chatKey(m Message) string {
+func chatKey(m im.Message) string {
 	return m.AccountID + "\x00" + m.Chat + "\x00" + m.ThreadAccount + "\x00" + m.ThreadChat
 }
 
 // steerable is a plain message: one that changes nothing about how the
 // turn runs, so it can join a turn already under way.
-func (m Message) steerable() bool {
+func steerable(m im.Message) bool {
 	return m.Prompt == "" && m.Model == "" && m.Effort == "" && m.TaskName == "" && m.JobName == ""
 }
 

@@ -8,6 +8,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/rahimnathwani/hermitator/internal/im"
 	"github.com/rahimnathwani/hermitator/internal/media"
 	"github.com/rahimnathwani/hermitator/internal/sandbox"
 	"github.com/rahimnathwani/hermitator/internal/store"
@@ -20,7 +21,7 @@ import (
 // with the next message that does start a turn.
 
 // triggers reports whether msg should start a turn in a chat with route.
-func triggers(route *store.Route, ag *store.Agent, msg Message) bool {
+func triggers(route *store.Route, ag *store.Agent, msg im.Message) bool {
 	rule := route.OthersTrigger
 	if msg.Owner {
 		rule = route.OwnerTrigger
@@ -59,7 +60,7 @@ func isWordRune(r rune) bool {
 // hold keeps a message that did not trigger its agent. Attachments are
 // saved into the agent's inbox now, which only touches the host side of
 // /shared: the sandbox stays asleep.
-func (m *Manager) hold(ctx context.Context, ag *store.Agent, msg Message) {
+func (m *Manager) hold(ctx context.Context, ag *store.Agent, msg im.Message) {
 	h := &store.HeldMessage{
 		AccountID:  msg.AccountID,
 		ChatJID:    msg.Chat,

@@ -11,6 +11,7 @@ One process on the host, `hermitator serve`, contains:
 | Component | Package | Job |
 |---|---|---|
 | Gateway | `internal/gateway` | One whatsmeow client per linked WhatsApp account. Decrypts media, sends replies, reactions and typing indicators, and runs the QR and phone-number pairing flows. |
+| Messages | `internal/im` | What passes between the gateway and the orchestrator: incoming `Message`s and the `Messenger` that sends answers. Neither imports the other. |
 | Orchestrator | `internal/orchestrator` | Routes messages to agents, runs turns, delivers output, and suspends idle sandboxes. |
 | Sandbox runtime | `internal/sandbox` | runsc, OverlayFS, network namespaces and nftables. |
 | Panel | `internal/web` | Server-rendered pages, server-sent events and the terminal WebSocket. |

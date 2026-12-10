@@ -1,9 +1,11 @@
 package orchestrator
 
 import (
-	"github.com/rahimnathwani/hermitator/internal/turn"
 	"strings"
 	"time"
+
+	"github.com/rahimnathwani/hermitator/internal/im"
+	"github.com/rahimnathwani/hermitator/internal/turn"
 
 	"github.com/rahimnathwani/hermitator/internal/sandbox"
 	"github.com/rahimnathwani/hermitator/internal/store"
@@ -19,7 +21,7 @@ const maxBackgroundPerHour = 20
 func (m *Manager) background(spec *sandbox.Spec, ag *store.Agent) {
 	chat := chatRef{m: m}
 	if last, err := m.store.LastTurn(m.ctx, ag.ID); err == nil && last.AccountID != "" {
-		chat.msg = Message{AccountID: last.AccountID, Chat: last.ChatJID}
+		chat.msg = im.Message{AccountID: last.AccountID, Chat: last.ChatJID}
 	}
 	// Requests are answered even with no chat to talk to: a preview link,
 	// say, is printed for the job that asked.

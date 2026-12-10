@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/rahimnathwani/hermitator/internal/im"
 	"github.com/rahimnathwani/hermitator/internal/sandbox"
 	"github.com/rahimnathwani/hermitator/internal/turn"
 )
@@ -94,7 +95,7 @@ func TestPromptOffersTheBrowser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := e.m.agentPrompt(spec, nil, Message{})
+	p := e.m.agentPrompt(spec, nil, im.Message{})
 	if !strings.Contains(p, "hermitator-guest browser URL") || !strings.Contains(p, "https://hermitator.example.com/agents/"+e.agent.ID+"/browser") {
 		t.Fatalf("prompt does not offer the browser:\n%s", p)
 	}

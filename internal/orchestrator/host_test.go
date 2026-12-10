@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rahimnathwani/hermitator/internal/im"
 	"github.com/rahimnathwani/hermitator/internal/store"
 )
 
@@ -180,7 +181,7 @@ func TestHostStaysOutOfOtherPeoplesChats(t *testing.T) {
 	if err := e.st.CreateAccount(ctx, own); err != nil {
 		t.Fatal(err)
 	}
-	mine := func(chat string) Message {
+	mine := func(chat string) im.Message {
 		m := e.msg(chat, "/host", true)
 		m.AccountID = own.ID
 		return m

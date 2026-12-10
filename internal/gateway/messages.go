@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"github.com/rahimnathwani/hermitator/internal/store"
 	"mime"
 	"net/http"
 	"path/filepath"
@@ -13,6 +12,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/rahimnathwani/hermitator/internal/im"
+	"github.com/rahimnathwani/hermitator/internal/store"
+
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
@@ -20,26 +22,25 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/rahimnathwani/hermitator/internal/media"
-	"github.com/rahimnathwani/hermitator/internal/orchestrator"
 )
 
 // maxDownload caps attachments hermitator will fetch for an agent.
 const maxDownload = 100 << 20
 
-// convert turns a whatsmeow message into an orchestrator.Message.
-func (g *Gateway) convert(ctx context.Context, a *account, e *events.Message) (orchestrator.Message, bool) {
+// convert turns a whatsmeow message into an im.Message.
+func (g *Gateway) convert(ctx context.Context, a *account, e *events.Message) (im.Message, bool) {
 	info := e.Info
 	switch {
 	case e.Message == nil:
-		return orchestrator.Message{}, false
+		return im.Message{}, false
 	case info.Chat.Server == types.BroadcastServer, info.Chat.Server == types.NewsletterServer:
-		return orchestrator.Message{}, false // status updates and channels
+		return im.Message{}, false // status updates and channels
 	case g.sent.has(info.ID):
-		return orchestrator.Message{}, false
+		return im.Message{}, false
 	}
 	m := e.Message
 	cli := a.client
-	msg := orchestrator.Message{
+	msg := im.Message{
 		AccountID:   a.id,
 		Chat:        canonicalChat(ctx, cli, info).String(),
 		IsGroup:     info.IsGroup,
@@ -55,7 +56,7 @@ func (g *Gateway) convert(ctx context.Context, a *account, e *events.Message) (o
 		// waiting for a turn still.
 		pm := m.GetProtocolMessage()
 		if pm.GetType() != waE2E.ProtocolMessage_MESSAGE_EDIT || pm.GetEditedMessage() == nil || pm.GetKey().GetID() == "" {
-			return orchestrator.Message{}, false
+			return im.Message{}, false
 		}
 		msg.Edits, msg.Text = pm.GetKey().GetID(), editedText(pm.GetEditedMessage())
 		msg.ChatName, msg.GroupSize = g.chatName(ctx, cli, info)
@@ -77,21 +78,21 @@ func (g *Gateway) convert(ctx context.Context, a *account, e *events.Message) (o
 		msg.Text = m.GetExtendedTextMessage().GetText()
 		ctxInfo = m.GetExtendedTextMessage().GetContextInfo()
 	case m.GetImageMessage() != nil:
-		im := m.GetImageMessage()
-		msg.Text, ctxInfo = im.GetCaption(), im.GetContextInfo()
-		msg.Media = &orchestrator.Media{Kind: "image", MIME: im.GetMimetype(), Size: int64(im.GetFileLength()), Fetch: download(im, im.GetFileLength())}
+		img := m.GetImageMessage()
+		msg.Text, ctxInfo = img.GetCaption(), img.GetContextInfo()
+		msg.Media = &im.Media{Kind: "image", MIME: img.GetMimetype(), Size: int64(img.GetFileLength()), Fetch: download(img, img.GetFileLength())}
 	case m.GetAudioMessage() != nil:
 		au := m.GetAudioMessage()
 		ctxInfo = au.GetContextInfo()
-		msg.Media = &orchestrator.Media{Kind: "audio", MIME: au.GetMimetype(), Size: int64(au.GetFileLength()), Voice: au.GetPTT(), Fetch: download(au, au.GetFileLength())}
+		msg.Media = &im.Media{Kind: "audio", MIME: au.GetMimetype(), Size: int64(au.GetFileLength()), Voice: au.GetPTT(), Fetch: download(au, au.GetFileLength())}
 	case m.GetVideoMessage() != nil:
 		v := m.GetVideoMessage()
 		msg.Text, ctxInfo = v.GetCaption(), v.GetContextInfo()
-		msg.Media = &orchestrator.Media{Kind: "video", MIME: v.GetMimetype(), Size: int64(v.GetFileLength()), Fetch: download(v, v.GetFileLength())}
+		msg.Media = &im.Media{Kind: "video", MIME: v.GetMimetype(), Size: int64(v.GetFileLength()), Fetch: download(v, v.GetFileLength())}
 	case m.GetDocumentMessage() != nil:
 		d := m.GetDocumentMessage()
 		msg.Text, ctxInfo = d.GetCaption(), d.GetContextInfo()
-		msg.Media = &orchestrator.Media{Kind: "document", MIME: d.GetMimetype(), FileName: d.GetFileName(), Size: int64(d.GetFileLength()), Fetch: download(d, d.GetFileLength())}
+		msg.Media = &im.Media{Kind: "document", MIME: d.GetMimetype(), FileName: d.GetFileName(), Size: int64(d.GetFileLength()), Fetch: download(d, d.GetFileLength())}
 	case m.GetLocationMessage() != nil:
 		l := m.GetLocationMessage()
 		msg.Text, ctxInfo = locationText("Location", l.GetDegreesLatitude(), l.GetDegreesLongitude(), l.GetName(), l.GetAddress(), l.GetComment()), l.GetContextInfo()
@@ -114,7 +115,7 @@ func (g *Gateway) convert(ctx context.Context, a *account, e *events.Message) (o
 	case m.GetReactionMessage() != nil:
 		r := m.GetReactionMessage()
 		if r.GetKey().GetID() == "" {
-			return orchestrator.Message{}, false
+			return im.Message{}, false
 		}
 		msg.Reaction, msg.ReactsTo = r.GetText(), r.GetKey().GetID()
 		msg.ChatName, msg.GroupSize = g.chatName(ctx, cli, info)
@@ -122,12 +123,12 @@ func (g *Gateway) convert(ctx context.Context, a *account, e *events.Message) (o
 	case m.GetPollUpdateMessage() != nil:
 		text, ok := g.pollAnswer(ctx, cli, e)
 		if !ok {
-			return orchestrator.Message{}, false
+			return im.Message{}, false
 		}
 		// A vote on the agent's poll is addressed to the agent.
 		msg.Text, msg.Mentioned = text, true
 	default:
-		return orchestrator.Message{}, false // reactions, stickers, protocol messages
+		return im.Message{}, false // reactions, stickers, protocol messages
 	}
 	if ctxInfo != nil {
 		own := []string{}
@@ -149,7 +150,7 @@ func (g *Gateway) convert(ctx context.Context, a *account, e *events.Message) (o
 		if q := ctxInfo.GetQuotedMessage(); q != nil {
 			msg.QuotedID = ctxInfo.GetStanzaID()
 			if quoted := quotedText(q); quoted != "" {
-				msg.QuotedText, msg.Text = quoted, orchestrator.QuoteText(quoted, msg.Text)
+				msg.QuotedText, msg.Text = quoted, im.QuoteText(quoted, msg.Text)
 			}
 			// "What's in this?" in reply to a photo means the photo: bring it
 			// along, from WhatsApp's servers, as if it came with this message.
@@ -189,7 +190,7 @@ func compact(ss ...string) []string {
 }
 
 // vcardMedia is a shared contact as a .vcf file for the agent's inbox.
-func vcardMedia(name, vcard string) *orchestrator.Media {
+func vcardMedia(name, vcard string) *im.Media {
 	if strings.TrimSpace(vcard) == "" {
 		return nil
 	}
@@ -197,7 +198,7 @@ func vcardMedia(name, vcard string) *orchestrator.Media {
 		name = "contact"
 	}
 	data := []byte(vcard)
-	return &orchestrator.Media{Kind: "document", MIME: "text/vcard", FileName: name + ".vcf", Size: int64(len(data)),
+	return &im.Media{Kind: "document", MIME: "text/vcard", FileName: name + ".vcf", Size: int64(len(data)),
 		Fetch: func(context.Context) ([]byte, error) { return data, nil }}
 }
 
@@ -239,21 +240,21 @@ func canonicalChat(ctx context.Context, cli *whatsmeow.Client, info types.Messag
 }
 
 // quotedMedia is the attachment of a quoted message, or nil.
-func quotedMedia(q *waE2E.Message, download func(whatsmeow.DownloadableMessage, uint64) func(context.Context) ([]byte, error)) *orchestrator.Media {
-	var md *orchestrator.Media
+func quotedMedia(q *waE2E.Message, download func(whatsmeow.DownloadableMessage, uint64) func(context.Context) ([]byte, error)) *im.Media {
+	var md *im.Media
 	switch {
 	case q.GetImageMessage() != nil:
-		im := q.GetImageMessage()
-		md = &orchestrator.Media{Kind: "image", MIME: im.GetMimetype(), Size: int64(im.GetFileLength()), Fetch: download(im, im.GetFileLength())}
+		img := q.GetImageMessage()
+		md = &im.Media{Kind: "image", MIME: img.GetMimetype(), Size: int64(img.GetFileLength()), Fetch: download(img, img.GetFileLength())}
 	case q.GetAudioMessage() != nil:
 		au := q.GetAudioMessage()
-		md = &orchestrator.Media{Kind: "audio", MIME: au.GetMimetype(), Size: int64(au.GetFileLength()), Voice: au.GetPTT(), Fetch: download(au, au.GetFileLength())}
+		md = &im.Media{Kind: "audio", MIME: au.GetMimetype(), Size: int64(au.GetFileLength()), Voice: au.GetPTT(), Fetch: download(au, au.GetFileLength())}
 	case q.GetVideoMessage() != nil:
 		v := q.GetVideoMessage()
-		md = &orchestrator.Media{Kind: "video", MIME: v.GetMimetype(), Size: int64(v.GetFileLength()), Fetch: download(v, v.GetFileLength())}
+		md = &im.Media{Kind: "video", MIME: v.GetMimetype(), Size: int64(v.GetFileLength()), Fetch: download(v, v.GetFileLength())}
 	case q.GetDocumentMessage() != nil:
 		d := q.GetDocumentMessage()
-		md = &orchestrator.Media{Kind: "document", MIME: d.GetMimetype(), FileName: d.GetFileName(), Size: int64(d.GetFileLength()), Fetch: download(d, d.GetFileLength())}
+		md = &im.Media{Kind: "document", MIME: d.GetMimetype(), FileName: d.GetFileName(), Size: int64(d.GetFileLength()), Fetch: download(d, d.GetFileLength())}
 	default:
 		return nil
 	}
@@ -355,14 +356,14 @@ func firstNonEmpty(ss ...string) string {
 	return ""
 }
 
-// SendText implements orchestrator.Messenger.
+// SendText implements im.Messenger.
 func (g *Gateway) SendText(ctx context.Context, accountID, chat, text string) (string, error) {
 	return g.SendNote(ctx, accountID, chat, text)
 }
 
-// SendReply implements orchestrator.Messenger: text that quotes an
+// SendReply implements im.Messenger: text that quotes an
 // earlier message, so the phone shows what it answers.
-func (g *Gateway) SendReply(ctx context.Context, accountID, chat, text string, q orchestrator.Quote) (string, error) {
+func (g *Gateway) SendReply(ctx context.Context, accountID, chat, text string, q im.Quote) (string, error) {
 	cli, jid, err := g.target(accountID, chat)
 	if err != nil {
 		return "", err
@@ -379,7 +380,7 @@ func (g *Gateway) SendReply(ctx context.Context, accountID, chat, text string, q
 	return resp.ID, nil
 }
 
-// SendNote implements orchestrator.Messenger: a text whose ID comes
+// SendNote implements im.Messenger: a text whose ID comes
 // back, so it can be edited.
 func (g *Gateway) SendNote(ctx context.Context, accountID, chat, text string) (string, error) {
 	cli, jid, err := g.target(accountID, chat)
@@ -394,7 +395,7 @@ func (g *Gateway) SendNote(ctx context.Context, accountID, chat, text string) (s
 	return resp.ID, nil
 }
 
-// Edit implements orchestrator.Messenger. WhatsApp lets a message be
+// Edit implements im.Messenger. WhatsApp lets a message be
 // edited for about twenty minutes after it was sent.
 func (g *Gateway) Edit(ctx context.Context, accountID, chat, messageID, text string) error {
 	cli, jid, err := g.target(accountID, chat)
@@ -408,7 +409,7 @@ func (g *Gateway) Edit(ctx context.Context, accountID, chat, messageID, text str
 	return err
 }
 
-// SendPoll implements orchestrator.Messenger: a single-choice poll,
+// SendPoll implements im.Messenger: a single-choice poll,
 // remembered so its votes can be read back.
 func (g *Gateway) SendPoll(ctx context.Context, accountID, chat, question string, options []string) error {
 	cli, jid, err := g.target(accountID, chat)
@@ -460,7 +461,7 @@ func outboundKind(mimeBase string) string {
 	return "document"
 }
 
-// SendFile implements orchestrator.Messenger.
+// SendFile implements im.Messenger.
 func (g *Gateway) SendFile(ctx context.Context, accountID, chat, name string, data []byte, caption string) error {
 	cli, jid, err := g.target(accountID, chat)
 	if err != nil {
@@ -530,7 +531,7 @@ func (g *Gateway) SendFile(ctx context.Context, accountID, chat, name string, da
 	return err
 }
 
-// React implements orchestrator.Messenger.
+// React implements im.Messenger.
 func (g *Gateway) React(ctx context.Context, accountID, chat, sender, messageID, emoji string) error {
 	cli, jid, err := g.target(accountID, chat)
 	if err != nil {
@@ -544,7 +545,7 @@ func (g *Gateway) React(ctx context.Context, accountID, chat, sender, messageID,
 	return err
 }
 
-// MarkRead implements orchestrator.Messenger. Only agent numbers send read
+// MarkRead implements im.Messenger. Only agent numbers send read
 // receipts; on the owner's own account they would mark messages as read
 // before the owner had seen them.
 func (g *Gateway) MarkRead(ctx context.Context, accountID, chat, sender, messageID string) error {
@@ -560,7 +561,7 @@ func (g *Gateway) MarkRead(ctx context.Context, accountID, chat, sender, message
 	return cli.MarkRead(ctx, []types.MessageID{messageID}, time.Now(), jid, senderJID)
 }
 
-// Typing implements orchestrator.Messenger.
+// Typing implements im.Messenger.
 func (g *Gateway) Typing(ctx context.Context, accountID, chat string, typing bool) error {
 	cli, jid, err := g.target(accountID, chat)
 	if err != nil {
@@ -585,7 +586,7 @@ func (g *Gateway) target(accountID, chat string) (*whatsmeow.Client, types.JID, 
 	return cli, jid, nil
 }
 
-var _ orchestrator.Messenger = (*Gateway)(nil)
+var _ im.Messenger = (*Gateway)(nil)
 
 // chosenOptions maps a vote's option hashes back to the options' names.
 func chosenOptions(options []string, selected [][]byte) []string {

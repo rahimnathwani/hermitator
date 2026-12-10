@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rahimnathwani/hermitator/internal/im"
 	"github.com/rahimnathwani/hermitator/internal/spool"
 	"github.com/rahimnathwani/hermitator/internal/store"
 	"github.com/rahimnathwani/hermitator/internal/turn"
@@ -45,7 +46,7 @@ Then reply with just NO_REPLY, unless a line already in the file now looks wrong
 
 // reviewable reports whether a turn's messages include one from a person,
 // not only scheduled runs and job reports.
-func reviewable(batch []Message) bool {
+func reviewable(batch []im.Message) bool {
 	for _, msg := range batch {
 		if msg.TaskID == "" && msg.JobName == "" {
 			return true
@@ -134,7 +135,7 @@ func (m *Manager) review(t *activeTurn, ag *store.Agent, th *store.Thread, syste
 	m.store.FinishTurn(ctx, rec)
 	log.Info("reviewed before sleep", "status", rec.Status, "cost_usd", rec.CostUSD)
 	if reply := strings.Trim(rec.Output, " \t\n.*`"); rec.Status == store.TurnOK && reply != noReply && reply != "" {
-		chat := chatRef{m: m, msg: Message{AccountID: th.AccountID, Chat: th.ChatJID}, prefix: "🧠 *Memory*\n\n", redact: redact}
+		chat := chatRef{m: m, msg: im.Message{AccountID: th.AccountID, Chat: th.ChatJID}, prefix: "🧠 *Memory*\n\n", redact: redact}
 		chat.sendAgent(rec.Output)
 	}
 }

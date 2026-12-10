@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/rahimnathwani/hermitator/internal/guestfiles"
+	"github.com/rahimnathwani/hermitator/internal/im"
 	"github.com/rahimnathwani/hermitator/internal/sandbox"
 	"github.com/rahimnathwani/hermitator/internal/secrets"
 	"github.com/rahimnathwani/hermitator/internal/store"
@@ -184,7 +185,7 @@ func (r *recorder) SendText(_ context.Context, _, chat, text string) (string, er
 	r.add(sent{kind: "text", chat: chat, body: text, id: id})
 	return id, nil
 }
-func (r *recorder) SendReply(_ context.Context, _, chat, text string, q Quote) (string, error) {
+func (r *recorder) SendReply(_ context.Context, _, chat, text string, q im.Quote) (string, error) {
 	id := fmt.Sprintf("text-%d", r.texts.Add(1))
 	r.add(sent{kind: "text", chat: chat, body: text, quote: q.MessageID, id: id})
 	return id, nil
@@ -326,8 +327,8 @@ func setup(t *testing.T, opts ...func(*Config)) *env {
 	return e
 }
 
-func (e *env) msg(chat, text string, fromMe bool) Message {
-	return Message{AccountID: e.acct.ID, Chat: chat, Sender: "1@s.whatsapp.net", ID: fmt.Sprint(time.Now().UnixNano()), FromMe: fromMe, Text: text, Time: time.Now()}
+func (e *env) msg(chat, text string, fromMe bool) im.Message {
+	return im.Message{AccountID: e.acct.ID, Chat: chat, Sender: "1@s.whatsapp.net", ID: fmt.Sprint(time.Now().UnixNano()), FromMe: fromMe, Text: text, Time: time.Now()}
 }
 
 // thread is where a chat's conversation with the agent stands.
@@ -448,7 +449,7 @@ func TestAbort(t *testing.T) {
 
 // from builds a message the way the gateway does for someone else
 // writing to the linked account.
-func (e *env) from(phone, text string) Message {
+func (e *env) from(phone, text string) im.Message {
 	m := e.msg(phone+"@s.whatsapp.net", text, false)
 	m.Sender, m.SenderPhone = phone+"@s.whatsapp.net", phone
 	return m
@@ -599,7 +600,7 @@ func TestInboxDoesNotFollowSymlinksOutOfTheSandbox(t *testing.T) {
 	target := t.TempDir()
 	os.Symlink(target, filepath.Join(spec.SharedDir(), "inbox"))
 	msg := e.msg("self@s.whatsapp.net", "", true)
-	msg.Media = &Media{Kind: "document", MIME: "text/plain", FileName: "payload.txt",
+	msg.Media = &im.Media{Kind: "document", MIME: "text/plain", FileName: "payload.txt",
 		Fetch: func(context.Context) ([]byte, error) { return []byte("* * * * * root sh -c evil"), nil }}
 	note, _ := e.m.saveMedia(context.Background(), spec, msg, 0)
 	if !strings.Contains(note, "could not be saved") {
@@ -611,7 +612,7 @@ func TestInboxDoesNotFollowSymlinksOutOfTheSandbox(t *testing.T) {
 }
 
 // inGroup is a message in a group chat.
-func (e *env) inGroup(phone, text string) Message {
+func (e *env) inGroup(phone, text string) im.Message {
 	m := e.from(phone, text)
 	m.Chat, m.IsGroup, m.GroupSize, m.ChatName = "team@g.us", true, 3, "team"
 	m.SenderName = "+" + phone
@@ -734,9 +735,9 @@ func TestQuotedMediaIsLabelled(t *testing.T) {
 	spec, _ := e.m.Spec(e.agent)
 	msg := e.msg("self@s.whatsapp.net", "what is in this?", true)
 	msg.Owner = true
-	msg.Media = &Media{Kind: "document", MIME: "text/plain", FileName: "notes.txt", Quoted: true,
+	msg.Media = &im.Media{Kind: "document", MIME: "text/plain", FileName: "notes.txt", Quoted: true,
 		Fetch: func(context.Context) ([]byte, error) { return []byte("hello"), nil }}
-	prompt, _ := e.m.buildPrompt(context.Background(), spec, []Message{msg})
+	prompt, _ := e.m.buildPrompt(context.Background(), spec, []im.Message{msg})
 	if !strings.HasPrefix(prompt, "[From the message replied to:] [File saved at ") || !strings.Contains(prompt, "notes.txt") {
 		t.Fatalf("prompt = %q", prompt)
 	}
@@ -751,7 +752,7 @@ func TestLateMessagesCarryTheirAge(t *testing.T) {
 	late.Owner, late.Time = true, time.Now().Add(-3*time.Hour)
 	fresh := e.msg("self@s.whatsapp.net", "and tell me when it is live", true)
 	fresh.Owner, fresh.Time = true, time.Now()
-	prompt, _ := e.m.buildPrompt(context.Background(), spec, []Message{late, fresh})
+	prompt, _ := e.m.buildPrompt(context.Background(), spec, []im.Message{late, fresh})
 	if want := "[Sent 3 h ago] deploy the fix\n\nand tell me when it is live"; prompt != want {
 		t.Fatalf("prompt = %q, want %q", prompt, want)
 	}
@@ -973,7 +974,7 @@ func TestStopReaction(t *testing.T) {
 		}
 	}
 	// A thumbs-up means nothing.
-	e.m.HandleMessage(ctx, Message{AccountID: e.acct.ID, Chat: chat, Sender: "1@s.whatsapp.net", ID: "r", FromMe: true, ReactsTo: busy.ID, Reaction: "👍", Time: time.Now()})
+	e.m.HandleMessage(ctx, im.Message{AccountID: e.acct.ID, Chat: chat, Sender: "1@s.whatsapp.net", ID: "r", FromMe: true, ReactsTo: busy.ID, Reaction: "👍", Time: time.Now()})
 	if e.m.Status(e.agent.ID).Busy {
 		t.Fatal("a thumbs-up started something")
 	}
@@ -1506,7 +1507,7 @@ func TestTaskChecks(t *testing.T) {
 func TestScheduleValidation(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	chat := chatRef{m: e.m, msg: Message{AccountID: e.acct.ID, Chat: "self@s.whatsapp.net"}}
+	chat := chatRef{m: e.m, msg: im.Message{AccountID: e.acct.ID, Chat: "self@s.whatsapp.net"}}
 	for _, req := range []turn.HostRequest{
 		{Op: "schedule", Cron: "* * * * *", Prompt: "too often"},
 		{Op: "schedule", Cron: "0 9 30 2 *", Prompt: "never"},
@@ -1640,7 +1641,7 @@ func TestNotifyStartsATurn(t *testing.T) {
 		a.wakes = append(a.wakes, time.Now())
 	}
 	a.outbox.Unlock()
-	if ans := e.m.wake(e.agent, chatRef{m: e.m, msg: Message{AccountID: e.acct.ID, Chat: chat}}, turn.HostRequest{Op: "wake", Prompt: "again"}); ans.OK {
+	if ans := e.m.wake(e.agent, chatRef{m: e.m, msg: im.Message{AccountID: e.acct.ID, Chat: chat}}, turn.HostRequest{Op: "wake", Prompt: "again"}); ans.OK {
 		t.Fatalf("a wake past the limit: %+v", ans)
 	}
 }
@@ -1898,7 +1899,7 @@ func TestAgentAsksWithAPoll(t *testing.T) {
 		{Op: "poll", Question: "", Options: []string{"a", "b"}},
 	}
 	for _, req := range bad {
-		if a := e.m.poll(ctx, chatRef{m: e.m, msg: Message{AccountID: e.acct.ID, Chat: chat}}, req); a.OK {
+		if a := e.m.poll(ctx, chatRef{m: e.m, msg: im.Message{AccountID: e.acct.ID, Chat: chat}}, req); a.OK {
 			t.Errorf("sent a poll for %+v", req)
 		}
 	}
@@ -1983,7 +1984,7 @@ func TestChatHistoryAndVocabulary(t *testing.T) {
 	ag.Vocabulary = "Kaltura, whatsmeow"
 	e.st.UpdateAgentSettings(ctx, ag)
 
-	say := func(msg Message) { e.m.HandleMessage(ctx, msg) }
+	say := func(msg im.Message) { e.m.HandleMessage(ctx, msg) }
 	say(e.msg(chat, "/history on", true))
 	if got := e.rec.wait(t, "text"); !strings.Contains(got.body, "/shared/chats/") {
 		t.Fatalf("/history on = %q", got.body)
@@ -1993,7 +1994,7 @@ func TestChatHistoryAndVocabulary(t *testing.T) {
 	e.idle(t)
 
 	voice := e.msg(chat, "", true)
-	voice.Media = &Media{Kind: "audio", MIME: "audio/ogg", Voice: true, Fetch: func(context.Context) ([]byte, error) { return []byte("ogg"), nil }}
+	voice.Media = &im.Media{Kind: "audio", MIME: "audio/ogg", Voice: true, Fetch: func(context.Context) ([]byte, error) { return []byte("ogg"), nil }}
 	say(voice)
 	if got := <-stt.prompt; got != "Kaltura, whatsmeow" {
 		t.Fatalf("whisper prompt = %q", got)
@@ -2346,7 +2347,7 @@ func TestPromptMatchesTheGuest(t *testing.T) {
 		os.WriteFile(filepath.Join(spec.Dir, "config.json"), cfg, 0o600)
 	}
 	prompt := func() string {
-		return e.m.agentPrompt(spec, time.UTC, Message{}) + e.m.historyNote(ctx, spec, e.agent, Message{})
+		return e.m.agentPrompt(spec, time.UTC, im.Message{}) + e.m.historyNote(ctx, spec, e.agent, im.Message{})
 	}
 	booted("/var/lib/hermitator/tools/older")
 	if p := prompt(); strings.Contains(p, "notify") || strings.Contains(p, "--if") || strings.Contains(p, "recall") || !strings.Contains(p, "Search them") {
@@ -2411,7 +2412,7 @@ func TestTranscriptsSayWhatWasSent(t *testing.T) {
 		{"audio/mpeg", "[Audio file, transcribed:", false},
 	} {
 		msg := e.msg(chat, "", true)
-		msg.Media = &Media{Kind: "audio", MIME: tc.mime, Voice: tc.voice, Fetch: func(context.Context) ([]byte, error) { return []byte("audio"), nil }}
+		msg.Media = &im.Media{Kind: "audio", MIME: tc.mime, Voice: tc.voice, Fetch: func(context.Context) ([]byte, error) { return []byte("audio"), nil }}
 		e.m.HandleMessage(ctx, msg)
 		if got := e.rec.wait(t, "text"); !strings.Contains(got.body, tc.want) {
 			t.Errorf("%s: agent was told %q, want %q", tc.mime, got.body, tc.want)

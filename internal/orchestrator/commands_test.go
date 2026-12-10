@@ -10,14 +10,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rahimnathwani/hermitator/internal/im"
 	"github.com/rahimnathwani/hermitator/internal/store"
 	"github.com/rahimnathwani/hermitator/internal/turn"
 )
 
 // reply is msg sent as a WhatsApp reply to quoted, the way the gateway
 // hands it over.
-func reply(msg Message, quoted string) Message {
-	msg.QuotedID, msg.QuotedText, msg.Text = "q-1", quoted, QuoteText(quoted, msg.Text)
+func reply(msg im.Message, quoted string) im.Message {
+	msg.QuotedID, msg.QuotedText, msg.Text = "q-1", quoted, im.QuoteText(quoted, msg.Text)
 	return msg
 }
 
@@ -457,7 +458,7 @@ func TestRepliesToScheduleAndRender(t *testing.T) {
 	}
 
 	photo := reply(e.msg(chat, "/md", true), "[image] ")
-	photo.Media = &Media{Kind: "image", Quoted: true}
+	photo.Media = &im.Media{Kind: "image", Quoted: true}
 	e.m.HandleMessage(ctx, photo)
 	if got := e.rec.wait(t, "text"); !strings.Contains(got.body, "picture or a file") {
 		t.Fatalf("/md on a photo = %q", got.body)

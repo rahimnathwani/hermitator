@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rahimnathwani/hermitator/internal/im"
 	"github.com/rahimnathwani/hermitator/internal/sandbox"
 	"github.com/rahimnathwani/hermitator/internal/store"
 )
@@ -104,7 +105,7 @@ func appendShared(spec *sandbox.Spec, name, text string) error {
 }
 
 // historyText is what the history file records for a message.
-func historyText(msg Message) string {
+func historyText(msg im.Message) string {
 	text := strings.TrimSpace(msg.Text)
 	if msg.Media != nil {
 		note := "[" + msg.Media.Kind + "]"
@@ -116,7 +117,7 @@ func historyText(msg Message) string {
 	return text
 }
 
-func senderLabel(msg Message) string {
+func senderLabel(msg im.Message) string {
 	switch {
 	case msg.Owner && msg.SenderName != "":
 		return msg.SenderName + " (the owner)"

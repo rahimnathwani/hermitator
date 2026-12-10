@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/rahimnathwani/hermitator/internal/im"
 	"github.com/rahimnathwani/hermitator/internal/sandbox"
 	"github.com/rahimnathwani/hermitator/internal/secrets"
 	"github.com/rahimnathwani/hermitator/internal/store"
@@ -95,7 +96,7 @@ type Manager struct {
 	log   *slog.Logger
 	hub   hub
 
-	msgr    Messenger
+	msgr    im.Messenger
 	egress  egressCache
 	codex   codexState
 	claude  claudeLogins
@@ -165,7 +166,7 @@ func New(cfg Config, st *store.Store, box *secrets.Box, rt sandbox.Runtime, log 
 }
 
 // SetMessenger connects the manager to the chat gateway.
-func (m *Manager) SetMessenger(msgr Messenger) { m.msgr = msgr }
+func (m *Manager) SetMessenger(msgr im.Messenger) { m.msgr = msgr }
 
 // SetTranscriber enables voice note transcription.
 func (m *Manager) SetTranscriber(t Transcriber) { m.stt = t }
@@ -475,7 +476,7 @@ func (m *Manager) Status(agentID string) Status {
 // Prompt queues a message typed in the web UI, continuing the
 // conversation k: the console's own, or one of the agent's chats'.
 func (m *Manager) Prompt(k store.ThreadKey, text string) {
-	msg := Message{Text: text, FromMe: true, Owner: true, Time: time.Now(), SenderName: "web",
+	msg := im.Message{Text: text, FromMe: true, Owner: true, Time: time.Now(), SenderName: "web",
 		ThreadAccount: k.AccountID, ThreadChat: k.ChatJID}
 	m.actor(k.AgentID).do(func(a *actor) { a.enqueue(msg) })
 }
@@ -534,7 +535,7 @@ func (m *Manager) Abort(agentID string) bool {
 // It reports whether a turn was running and how many it withdrew. A
 // scheduled run withdrawn this way runs again at its next time.
 func (m *Manager) StopAll(agentID string) (aborted bool, withdrawn int) {
-	var dropped []Message
+	var dropped []im.Message
 	m.actor(agentID).call(func(a *actor) error {
 		aborted = a.abort()
 		dropped, a.pending = a.pending, nil
@@ -602,7 +603,7 @@ type nopMessenger struct{}
 func (nopMessenger) SendText(context.Context, string, string, string) (string, error) {
 	return "", nil
 }
-func (nopMessenger) SendReply(context.Context, string, string, string, Quote) (string, error) {
+func (nopMessenger) SendReply(context.Context, string, string, string, im.Quote) (string, error) {
 	return "", nil
 }
 func (nopMessenger) SendNote(context.Context, string, string, string) (string, error) {

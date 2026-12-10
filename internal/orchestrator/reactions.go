@@ -4,6 +4,8 @@ import (
 	"context"
 	"slices"
 	"strings"
+
+	"github.com/rahimnathwani/hermitator/internal/im"
 )
 
 // stopReactions are the emoji that, from the owner on a message the agent
@@ -16,7 +18,7 @@ var stopReactions = map[string]bool{"❌": true, "🛑": true, "⛔": true, "�
 // one still waiting for its turn, it withdraws the message. A picture
 // emoji on one of the agent's replies sends it again drawn, as /md does.
 // Any other reaction means nothing to hermitator.
-func (m *Manager) reaction(ctx context.Context, agentID string, msg Message) {
+func (m *Manager) reaction(ctx context.Context, agentID string, msg im.Message) {
 	emoji := strings.ReplaceAll(strings.TrimSpace(msg.Reaction), "\ufe0f", "")
 	if renderReactions[emoji] {
 		// Only on a reply hermitator remembers; on anything else it is
@@ -29,7 +31,7 @@ func (m *Manager) reaction(ctx context.Context, agentID string, msg Message) {
 	if !stopReactions[emoji] {
 		return
 	}
-	var withdrawn *Message
+	var withdrawn *im.Message
 	m.actor(agentID).call(func(a *actor) error {
 		if t := a.turnWith(msg.ReactsTo); t != nil {
 			t.kill(a.m) // the turn's end reacts ⏹ on its message
@@ -54,7 +56,7 @@ func (m *Manager) reaction(ctx context.Context, agentID string, msg Message) {
 // turn, or held as context, is changed in place, so the agent reads
 // what the user meant; one a running turn is already working on is told
 // about, as a message of its own; one already answered is left alone.
-func (m *Manager) edited(ctx context.Context, agentID string, msg Message) {
+func (m *Manager) edited(ctx context.Context, agentID string, msg im.Message) {
 	text := strings.TrimSpace(msg.Text)
 	var replaced, working bool
 	a := m.actor(agentID)

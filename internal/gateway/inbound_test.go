@@ -17,7 +17,7 @@ import (
 	"go.mau.fi/whatsmeow/types/events"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/rahimnathwani/hermitator/internal/orchestrator"
+	"github.com/rahimnathwani/hermitator/internal/im"
 	hstore "github.com/rahimnathwani/hermitator/internal/store"
 )
 
@@ -79,8 +79,8 @@ func TestReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	g.ctx = ctx
-	got := make(chan orchestrator.Message, 4)
-	g.SetHandler(func(_ context.Context, msg orchestrator.Message) bool { got <- msg; return false })
+	got := make(chan im.Message, 4)
+	g.SetHandler(func(_ context.Context, msg im.Message) bool { got <- msg; return false })
 	// A device as Start finds it: saved, then loaded with its stores.
 	device := g.container.NewDevice()
 	jid := types.NewADJID("15550000000", 0, 1)

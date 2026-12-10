@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rahimnathwani/hermitator/internal/im"
 	"github.com/rahimnathwani/hermitator/internal/sandbox"
 	"github.com/rahimnathwani/hermitator/internal/store"
 )
@@ -69,7 +70,7 @@ func (m *Manager) restartNoticePath() string {
 // with themselves. On the owner's own number, everything they send counts
 // as theirs, so without this /host typed in a chat with a friend would
 // tell the friend about the server.
-func (m *Manager) hostChat(ctx context.Context, acct *store.Account, msg Message) bool {
+func (m *Manager) hostChat(ctx context.Context, acct *store.Account, msg im.Message) bool {
 	if _, err := m.store.Route(ctx, acct.ID, msg.Chat); err == nil {
 		return true
 	}
@@ -83,7 +84,7 @@ func (m *Manager) hostChat(ctx context.Context, acct *store.Account, msg Message
 }
 
 // hostCommand runs /host for a user an admin has made a host operator.
-func (m *Manager) hostCommand(ctx context.Context, acct *store.Account, msg Message, arg string, reply func(string)) {
+func (m *Manager) hostCommand(ctx context.Context, acct *store.Account, msg im.Message, arg string, reply func(string)) {
 	u, err := m.store.User(ctx, acct.UserID)
 	if err != nil {
 		return
@@ -317,7 +318,7 @@ func (m *Manager) notifyUser(ctx context.Context, userID, text string) bool {
 		default:
 			continue
 		}
-		chatRef{m: m, msg: Message{AccountID: a.ID, Chat: chat}}.send(text)
+		chatRef{m: m, msg: im.Message{AccountID: a.ID, Chat: chat}}.send(text)
 		return true
 	}
 	return false

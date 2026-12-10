@@ -29,14 +29,14 @@ import (
 	"google.golang.org/protobuf/proto"
 	_ "modernc.org/sqlite"
 
-	"github.com/rahimnathwani/hermitator/internal/orchestrator"
+	"github.com/rahimnathwani/hermitator/internal/im"
 	hstore "github.com/rahimnathwani/hermitator/internal/store"
 )
 
 // Handler receives incoming messages. It reports whether the message is
 // queued for a turn, which marks it done when it starts; any other
 // message is done when the handler returns.
-type Handler func(ctx context.Context, msg orchestrator.Message) (queued bool)
+type Handler func(ctx context.Context, msg im.Message) (queued bool)
 
 // inboundKeep is how long a message's ID is remembered, to recognise
 // WhatsApp delivering it again.
@@ -60,7 +60,7 @@ type Gateway struct {
 type account struct {
 	id     string
 	client *whatsmeow.Client
-	queue  chan orchestrator.Message
+	queue  chan im.Message
 	// replayed hands over, once per process, messages a restart left
 	// unanswered.
 	replayed sync.Once
@@ -136,7 +136,7 @@ func (g *Gateway) Start(ctx context.Context) error {
 
 // attach starts delivering a client's events for an account.
 func (g *Gateway) attach(accountID string, client *whatsmeow.Client) {
-	a := &account{id: accountID, client: client, queue: make(chan orchestrator.Message, 256)}
+	a := &account{id: accountID, client: client, queue: make(chan im.Message, 256)}
 	g.mu.Lock()
 	g.accounts[accountID] = a
 	g.mu.Unlock()
@@ -277,7 +277,7 @@ func (g *Gateway) handleEvent(a *account, evt any) {
 }
 
 // dispatch queues a message for the handler.
-func (g *Gateway) dispatch(a *account, msg orchestrator.Message) {
+func (g *Gateway) dispatch(a *account, msg im.Message) {
 	select {
 	case a.queue <- msg:
 	default:
