@@ -226,7 +226,17 @@ func TestRenderReplies(t *testing.T) {
 
 	// /sh output counts as a reply too, and is drawn as a code block.
 	e.m.HandleMessage(ctx, e.msg(chat, "/sh echo 'a  b  c'", true))
-	e.rec.wait(t, "text")
+	shown := e.rec.wait(t, "text")
+	// A reply is kept for /md just after it is sent, a moment after the
+	// test hears of it.
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if _, ok := e.m.replies.find(e.acct.ID+"\x00"+chat, shown.id); ok {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the /sh output was not kept for /md")
+		}
+	}
 	e.m.HandleMessage(ctx, e.msg(chat, "/md pdf", true))
 	if got := e.rec.wait(t, "file"); got.name != "reply.pdf" || !strings.Contains(got.body, "<pre><code>a  b  c</code></pre>") {
 		t.Fatalf("/md pdf after /sh = %s %.300q", got.name, got.body)

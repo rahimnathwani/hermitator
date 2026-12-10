@@ -111,17 +111,23 @@ func TestReplay(t *testing.T) {
 			t.Fatalf("%s was not handed over", want)
 		}
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		pending, _ := st.PendingInbound(ctx, "acct")
-		if len(pending) == 0 {
-			break
+	// A message is done once its handler returns, a moment after the
+	// test hears of it; replaying before then hands it over again.
+	waitDone := func() {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			pending, _ := st.PendingInbound(ctx, "acct")
+			if len(pending) == 0 {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("still pending: %d", len(pending))
+			}
+			time.Sleep(20 * time.Millisecond)
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("still pending: %d", len(pending))
-		}
-		time.Sleep(20 * time.Millisecond)
 	}
+	waitDone()
 	select {
 	case msg := <-got:
 		t.Fatalf("handed over twice: %+v", msg)
@@ -148,6 +154,7 @@ func TestReplay(t *testing.T) {
 	if msg.Text != "[Contact card: Ada Lovelace]" || msg.Media.FileName != "Ada Lovelace.vcf" || msg.Media.MIME != "text/vcard" || !strings.Contains(string(data), "FN:Ada") {
 		t.Fatalf("card = %+v", msg)
 	}
+	waitDone()
 
 	// A reaction and an edit name the message they are about, and an
 	// edit keeps being one through storage.
