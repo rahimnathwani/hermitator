@@ -80,6 +80,66 @@ func runClaude(ctx context.Context, req *turn.Request, workdir string, emit Emit
 	if req.Compact {
 		return compactClaude(ctx, req, workdir, emit)
 	}
+	if req.Discard && !claudeSessionExists(req.SessionID) {
+		// A throwaway look at a conversation that is not there would start
+		// a real one.
+		emit(turn.Event{Type: turn.EventError, Text: "no conversation to look back at"})
+		return nil
+	}
+	env, drop := claudeEnv(req)
+	cmd := exec.CommandContext(ctx, Getenv("HERMITATOR_CLAUDE_BIN", "claude"), claudeArgs(req)...)
+	cmd.Dir = workdir
+	cmd.Env = environ(env, drop...)
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+	cmd.WaitDelay = 10 * time.Second
+	stderr := &tail{n: 4096}
+	cmd.Stderr = stderr
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return err
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("start claude: %w", err)
+	}
+	stdin.Write(append(claudeMessage(req), '\n'))
+	// With steering, stdin stays open for messages sent during the turn,
+	// until the first result; Claude Code folds them into its work.
+	stopSteering := func() {}
+	if req.SteerID != "" {
+		stopSteering = steer(filepath.Join(Getenv("HERMITATOR_SPOOL", turn.SpoolDir), "steer", req.SteerID), stdin, emit)
+	} else {
+		stdin.Close()
+	}
+	steered := sync.OnceFunc(func() { stopSteering(); stdin.Close() })
+	defer steered()
+
+	s := &claudeStream{emit: emit, steered: steered, sessionID: req.SessionID}
+	readLines(stdout, s.handle)
+	waitErr := cmd.Wait()
+	if s.result == nil {
+		msg := stderr.String()
+		if msg == "" && waitErr != nil {
+			msg = waitErr.Error()
+		}
+		if msg == "" {
+			msg = "Claude Code exited without a result"
+		}
+		if ctx.Err() != nil {
+			msg = "turn aborted"
+		}
+		emit(turn.Event{Type: turn.EventError, Text: msg, SessionID: s.sessionID})
+		return nil
+	}
+	emit(*s.result)
+	return nil
+}
+
+// claudeArgs are Claude Code's flags for a turn.
+func claudeArgs(req *turn.Request) []string {
 	args := []string{"-p",
 		"--input-format", "stream-json",
 		"--output-format", "stream-json",
@@ -89,12 +149,6 @@ func runClaude(ctx context.Context, req *turn.Request, workdir string, emit Emit
 		// Nobody is at a screen to answer these; the agent asks in its
 		// reply instead, and the user answers in the chat.
 		"--disallowedTools", "AskUserQuestion,EnterPlanMode,ExitPlanMode",
-	}
-	if req.Discard && !claudeSessionExists(req.SessionID) {
-		// A throwaway look at a conversation that is not there would start
-		// a real one.
-		emit(turn.Event{Type: turn.EventError, Text: "no conversation to look back at"})
-		return nil
 	}
 	if req.SessionID != "" {
 		if claudeSessionExists(req.SessionID) {
@@ -124,7 +178,12 @@ func runClaude(ctx context.Context, req *turn.Request, workdir string, emit Emit
 		}
 		args = append(args, "--max-budget-usd", strconv.FormatFloat(budget, 'f', 4, 64))
 	}
+	return args
+}
 
+// claudeMessage is the turn's prompt, with its images, as the stream-json
+// user message Claude Code reads on stdin.
+func claudeMessage(req *turn.Request) []byte {
 	var content []claudeContent
 	for _, img := range req.Images {
 		data, err := readImage(img)
@@ -138,8 +197,13 @@ func runClaude(ctx context.Context, req *turn.Request, workdir string, emit Emit
 		"type":    "user",
 		"message": map[string]any{"role": "user", "content": content},
 	})
+	return msg
+}
 
-	env := map[string]string{
+// claudeEnv is Claude Code's environment, and variables to drop from the
+// guest's own.
+func claudeEnv(req *turn.Request) (env map[string]string, drop []string) {
+	env = map[string]string{
 		// Claude Code refuses to skip permissions as root unless it is
 		// told it is inside a sandbox, which it is.
 		"IS_SANDBOX":          "1",
@@ -148,124 +212,86 @@ func runClaude(ctx context.Context, req *turn.Request, workdir string, emit Emit
 	for k, v := range req.Env {
 		env[k] = v
 	}
-	var drop []string
 	if env["CLAUDE_CODE_OAUTH_TOKEN"] != "" {
 		// An API key in the environment would silently take precedence
 		// over the subscription token.
 		drop = append(drop, "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
 	}
+	return env, drop
+}
 
-	cmd := exec.CommandContext(ctx, Getenv("HERMITATOR_CLAUDE_BIN", "claude"), args...)
-	cmd.Dir = workdir
-	cmd.Env = environ(env, drop...)
-	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
-	cmd.WaitDelay = 10 * time.Second
-	stderr := &tail{n: 4096}
-	cmd.Stderr = stderr
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		return err
-	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return err
-	}
-	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("start claude: %w", err)
-	}
-	stdin.Write(append(msg, '\n'))
-	// With steering, stdin stays open for messages sent during the turn,
-	// until the first result; Claude Code folds them into its work.
-	stopSteering := func() {}
-	if req.SteerID != "" {
-		stopSteering = steer(filepath.Join(Getenv("HERMITATOR_SPOOL", turn.SpoolDir), "steer", req.SteerID), stdin, emit)
-	} else {
-		stdin.Close()
-	}
-	steered := sync.OnceFunc(func() { stopSteering(); stdin.Close() })
-	defer steered()
+// claudeStream turns Claude Code's stream-json output into turn events.
+// The result is held back until the stream ends, since with steering a
+// turn can produce several.
+type claudeStream struct {
+	emit Emit
+	// steered ends steering, at the first result.
+	steered       func()
+	sessionID     string
+	contextTokens int
+	result        *turn.Event
+}
 
-	var result *turn.Event
-	sessionID := req.SessionID
-	contextTokens := 0
-	readLines(stdout, func(line []byte) {
-		var ev claudeEvent
-		if json.Unmarshal(line, &ev) != nil {
-			return
-		}
-		switch ev.Type {
-		case "system":
-			if ev.Subtype == "init" {
-				if ev.SessionID != "" {
-					sessionID = ev.SessionID
-				}
-				emit(turn.Event{Type: turn.EventStarted, SessionID: sessionID, Model: ev.Model})
-			}
-		case "assistant":
-			if u := ev.Message.Usage; u.Input+u.CacheRead+u.CacheCreate > 0 {
-				contextTokens = u.Input + u.CacheRead + u.CacheCreate
-			}
-			for _, c := range ev.Message.Content {
-				switch c.Type {
-				case "text":
-					if c.Text != "" {
-						emit(turn.Event{Type: turn.EventText, Text: c.Text})
-					}
-				case "tool_use":
-					emit(turn.Event{Type: turn.EventTool, Tool: c.Name, Detail: summarize(c.Name, c.Input)})
-					if c.Name == "TodoWrite" {
-						if todos := todosOf(c.Input); todos != nil {
-							emit(turn.Event{Type: turn.EventTodos, Todos: todos})
-						}
-					}
-				}
-			}
-		case "rate_limit_event":
-			var windows []turn.UsageWindow
-			for name, w := range ev.RateLimit.Windows {
-				windows = append(windows, turn.UsageWindow{Name: name, Utilization: w.Utilization, ResetsAt: w.ResetsAt})
-			}
-			if len(windows) > 0 {
-				sort.Slice(windows, func(i, j int) bool { return windows[i].Name < windows[j].Name })
-				emit(turn.Event{Type: turn.EventUsage, Windows: windows})
-			}
-		case "result":
+func (s *claudeStream) handle(line []byte) {
+	var ev claudeEvent
+	if json.Unmarshal(line, &ev) != nil {
+		return
+	}
+	switch ev.Type {
+	case "system":
+		if ev.Subtype == "init" {
 			if ev.SessionID != "" {
-				sessionID = ev.SessionID
+				s.sessionID = ev.SessionID
 			}
-			// No more steering; anything already taken in still gets an
-			// answer, so an earlier result goes out on its own.
-			steered()
-			if result != nil && strings.TrimSpace(result.Text) != "" {
-				emit(turn.Event{Type: turn.EventReply, Text: result.Text})
-			}
-			text := ev.Result
-			if text == "" && ev.IsError {
-				text = "Claude Code stopped: " + ev.Subtype
-			}
-			result = &turn.Event{Type: turn.EventResult, Text: text, SessionID: sessionID, CostUSD: ev.CostUSD, IsError: ev.IsError, ContextTokens: contextTokens}
-			if ev.Subtype == "error_max_budget_usd" {
-				result.StopReason = turn.StopBudget
+			s.emit(turn.Event{Type: turn.EventStarted, SessionID: s.sessionID, Model: ev.Model})
+		}
+	case "assistant":
+		if u := ev.Message.Usage; u.Input+u.CacheRead+u.CacheCreate > 0 {
+			s.contextTokens = u.Input + u.CacheRead + u.CacheCreate
+		}
+		for _, c := range ev.Message.Content {
+			switch c.Type {
+			case "text":
+				if c.Text != "" {
+					s.emit(turn.Event{Type: turn.EventText, Text: c.Text})
+				}
+			case "tool_use":
+				s.emit(turn.Event{Type: turn.EventTool, Tool: c.Name, Detail: summarize(c.Name, c.Input)})
+				if c.Name == "TodoWrite" {
+					if todos := todosOf(c.Input); todos != nil {
+						s.emit(turn.Event{Type: turn.EventTodos, Todos: todos})
+					}
+				}
 			}
 		}
-	})
-	waitErr := cmd.Wait()
-	if result == nil {
-		msg := stderr.String()
-		if msg == "" && waitErr != nil {
-			msg = waitErr.Error()
+	case "rate_limit_event":
+		var windows []turn.UsageWindow
+		for name, w := range ev.RateLimit.Windows {
+			windows = append(windows, turn.UsageWindow{Name: name, Utilization: w.Utilization, ResetsAt: w.ResetsAt})
 		}
-		if msg == "" {
-			msg = "Claude Code exited without a result"
+		if len(windows) > 0 {
+			sort.Slice(windows, func(i, j int) bool { return windows[i].Name < windows[j].Name })
+			s.emit(turn.Event{Type: turn.EventUsage, Windows: windows})
 		}
-		if ctx.Err() != nil {
-			msg = "turn aborted"
+	case "result":
+		if ev.SessionID != "" {
+			s.sessionID = ev.SessionID
 		}
-		emit(turn.Event{Type: turn.EventError, Text: msg, SessionID: sessionID})
-		return nil
+		// No more steering; anything already taken in still gets an
+		// answer, so an earlier result goes out on its own.
+		s.steered()
+		if s.result != nil && strings.TrimSpace(s.result.Text) != "" {
+			s.emit(turn.Event{Type: turn.EventReply, Text: s.result.Text})
+		}
+		text := ev.Result
+		if text == "" && ev.IsError {
+			text = "Claude Code stopped: " + ev.Subtype
+		}
+		s.result = &turn.Event{Type: turn.EventResult, Text: text, SessionID: s.sessionID, CostUSD: ev.CostUSD, IsError: ev.IsError, ContextTokens: s.contextTokens}
+		if ev.Subtype == "error_max_budget_usd" {
+			s.result.StopReason = turn.StopBudget
+		}
 	}
-	emit(*result)
-	return nil
 }
 
 // todosOf reads TodoWrite's input: {"todos": [{"content", "status"}...]}.
