@@ -329,12 +329,13 @@ func (a *actor) reap() {
 	// Between turns, deliver what background jobs send, and answer their
 	// requests; outside the actor, since sending takes a while.
 	if a.m.ctx.Err() == nil && a.inBackground.CompareAndSwap(false, true) {
-		a.m.bg.Add(1)
-		go func() {
-			defer a.m.bg.Done()
+		started := a.m.goBackground(func() {
 			defer a.inBackground.Store(false)
 			a.m.background(spec, ag)
-		}()
+		})
+		if !started {
+			a.inBackground.Store(false)
+		}
 	}
 	// A hold (/awake, the terminal) keeps it up, but what its background
 	// jobs send still goes out.

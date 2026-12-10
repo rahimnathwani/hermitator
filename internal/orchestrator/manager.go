@@ -223,6 +223,23 @@ func (m *Manager) Start(ctx context.Context) error {
 	return nil
 }
 
+// goBackground runs f on its own goroutine, counted for Wait, unless Wait
+// has begun: an Add to bg while Wait waits on it is a race, and the work
+// would outlive the manager anyway. It reports whether f was started.
+func (m *Manager) goBackground(f func()) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.stopped {
+		return false
+	}
+	m.bg.Add(1)
+	go func() {
+		defer m.bg.Done()
+		f()
+	}()
+	return true
+}
+
 // goLoop runs f, which returns when the manager's context ends, on its own
 // goroutine, for Wait to wait for.
 func (m *Manager) goLoop(f func()) {

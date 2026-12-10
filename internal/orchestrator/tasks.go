@@ -110,11 +110,7 @@ func (m *Manager) startTask(ag *store.Agent, t *store.Task, now time.Time, loc *
 	}
 	m.log.Info("running scheduled task", "agent", t.AgentID, "task", t.ID)
 	if t.Check != "" {
-		m.bg.Add(1)
-		go func() {
-			defer m.bg.Done()
-			m.runCheck(ag, t, msg)
-		}()
+		m.goBackground(func() { m.runCheck(ag, t, msg) })
 	} else {
 		m.queueRun(t.AgentID, msg)
 	}

@@ -63,9 +63,7 @@ GIT_TERMINAL_PROMPT=0 exec git clone --quiet -- "$REPO" "$DIR"`
 // clone fails, the agent is told why, so the owner sees it and the agent
 // can try itself.
 func (m *Manager) StartFromRepo(agentID, cloneURL, dir string, setup bool) {
-	m.bg.Add(1)
-	go func() {
-		defer m.bg.Done()
+	m.goBackground(func() {
 		err := m.cloneRepo(m.ctx, agentID, cloneURL, dir)
 		switch {
 		case err != nil:
@@ -74,7 +72,7 @@ func (m *Manager) StartFromRepo(agentID, cloneURL, dir string, setup bool) {
 		case setup:
 			m.Prompt(store.ThreadKey{AgentID: agentID}, setupPrompt(cloneURL, dir))
 		}
-	}()
+	})
 }
 
 func setupPrompt(cloneURL, dir string) string {
