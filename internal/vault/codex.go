@@ -1,4 +1,4 @@
-package orchestrator
+package vault
 
 import (
 	"context"
@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/rahimnathwani/hermitator/internal/catalog"
 	"github.com/rahimnathwani/hermitator/internal/egress"
 	"github.com/rahimnathwani/hermitator/internal/store"
 )
@@ -54,7 +55,7 @@ func codexEntry(authJSON string) (map[string]any, map[string]json.RawMessage, bo
 		return nil, nil, false
 	}
 	var entry map[string]any
-	if json.Unmarshal(auth[ProviderCodex], &entry) != nil || entry == nil {
+	if json.Unmarshal(auth[catalog.ProviderCodex], &entry) != nil || entry == nil {
 		return nil, auth, false
 	}
 	return entry, auth, true
@@ -65,80 +66,80 @@ func entryString(e map[string]any, k string) string { s, _ := e[k].(string); ret
 // codexPlaceholders are a user's stand-ins for the ChatGPT access and
 // refresh tokens. The access one is a JWT carrying the real account ID,
 // since pi reads it from there.
-func (m *Manager) codexPlaceholders(userID, accountID string) (access, refresh string) {
+func (v *Vault) codexPlaceholders(userID, accountID string) (access, refresh string) {
 	enc := base64.RawURLEncoding
 	header := enc.EncodeToString([]byte(`{"alg":"none","typ":"JWT"}`))
 	payload, _ := json.Marshal(map[string]any{
 		"https://api.openai.com/auth": map[string]string{"chatgpt_account_id": accountID},
 		"exp":                         codexNeverExpires / 1000,
-		"hermitator":                  egress.Placeholder(m.cfg.EgressKey, userID, ProviderCodex, ""),
+		"hermitator":                  egress.Placeholder(v.egressKey, userID, catalog.ProviderCodex, ""),
 	})
 	access = header + "." + enc.EncodeToString(payload) + ".hermitator"
-	refresh = egress.Placeholder(m.cfg.EgressKey, userID, ProviderCodex+" refresh", "")
+	refresh = egress.Placeholder(v.egressKey, userID, catalog.ProviderCodex+" refresh", "")
 	return access, refresh
 }
 
 // codexSecrets are the proxy's entries for a user's ChatGPT login. The
 // refresh token has no hosts: its placeholder is refused everywhere.
-func (m *Manager) codexSecrets(ctx context.Context, userID string) []egress.Secret {
-	entry, _, ok := codexEntry(m.Secret(ctx, userID, store.SecretPiAuth))
+func (v *Vault) codexSecrets(ctx context.Context, userID string) []egress.Secret {
+	entry, _, ok := codexEntry(v.Secret(ctx, userID, store.SecretPiAuth))
 	if !ok {
 		return nil
 	}
-	access, refresh := m.codexPlaceholders(userID, entryString(entry, "accountId"))
+	access, refresh := v.codexPlaceholders(userID, entryString(entry, "accountId"))
 	return []egress.Secret{
-		{Name: ProviderCodex, Value: entryString(entry, "access"), Hosts: codexHosts, Placeholder: access},
-		{Name: ProviderCodex + " refresh", Value: entryString(entry, "refresh"), Placeholder: refresh},
+		{Name: catalog.ProviderCodex, Value: entryString(entry, "access"), Hosts: codexHosts, Placeholder: access},
+		{Name: catalog.ProviderCodex + " refresh", Value: entryString(entry, "refresh"), Placeholder: refresh},
 	}
 }
 
-// sandboxPiAuth is the auth.json a sandbox holding placeholders gets.
-func (m *Manager) sandboxPiAuth(userID, authJSON string) string {
+// SandboxPiAuth is the auth.json a sandbox holding placeholders gets.
+func (v *Vault) SandboxPiAuth(userID, authJSON string) string {
 	entry, auth, ok := codexEntry(authJSON)
 	if !ok {
 		return authJSON
 	}
-	entry["access"], entry["refresh"] = m.codexPlaceholders(userID, entryString(entry, "accountId"))
+	entry["access"], entry["refresh"] = v.codexPlaceholders(userID, entryString(entry, "accountId"))
 	entry["expires"] = codexNeverExpires
-	auth[ProviderCodex], _ = json.Marshal(entry)
+	auth[catalog.ProviderCodex], _ = json.Marshal(entry)
 	b, _ := json.MarshalIndent(auth, "", "  ")
 	return string(b)
 }
 
-// restorePiAuth undoes sandboxPiAuth on an auth.json read back from a
+// RestorePiAuth undoes SandboxPiAuth on an auth.json read back from a
 // sandbox: a ChatGPT entry still holding the placeholder becomes the
 // stored real one. Anything else, such as a fresh /login from the
 // terminal, is kept as the sandbox has it.
-func (m *Manager) restorePiAuth(ctx context.Context, userID, fromSandbox string) string {
+func (v *Vault) RestorePiAuth(ctx context.Context, userID, fromSandbox string) string {
 	entry, auth, ok := codexEntry(fromSandbox)
 	if !ok {
 		return fromSandbox
 	}
-	stored := m.Secret(ctx, userID, store.SecretPiAuth)
-	if strings.TrimSpace(fromSandbox) == strings.TrimSpace(m.sandboxPiAuth(userID, stored)) {
+	stored := v.Secret(ctx, userID, store.SecretPiAuth)
+	if strings.TrimSpace(fromSandbox) == strings.TrimSpace(v.SandboxPiAuth(userID, stored)) {
 		return stored // untouched, so nothing to store
 	}
 	real, _, ok := codexEntry(stored)
 	if !ok {
 		return fromSandbox
 	}
-	if access, _ := m.codexPlaceholders(userID, entryString(entry, "accountId")); entryString(entry, "access") != access {
+	if access, _ := v.codexPlaceholders(userID, entryString(entry, "accountId")); entryString(entry, "access") != access {
 		return fromSandbox
 	}
-	auth[ProviderCodex], _ = json.Marshal(real)
+	auth[catalog.ProviderCodex], _ = json.Marshal(real)
 	b, _ := json.MarshalIndent(auth, "", "  ")
 	return string(b)
 }
 
 // refreshCodex renews a user's ChatGPT token on the host when it nears
 // expiry. OpenAI rotates refresh tokens, so refreshes are serialised.
-func (m *Manager) refreshCodex(ctx context.Context, userID string) error {
-	m.codex.mu.Lock()
-	defer m.codex.mu.Unlock()
-	if t, ok := m.codex.failed[userID]; ok && time.Since(t) < retryCodexAfter {
+func (v *Vault) refreshCodex(ctx context.Context, userID string) error {
+	v.codex.mu.Lock()
+	defer v.codex.mu.Unlock()
+	if t, ok := v.codex.failed[userID]; ok && time.Since(t) < retryCodexAfter {
 		return nil
 	}
-	entry, _, ok := codexEntry(m.Secret(ctx, userID, store.SecretPiAuth))
+	entry, _, ok := codexEntry(v.Secret(ctx, userID, store.SecretPiAuth))
 	if !ok {
 		return nil
 	}
@@ -146,20 +147,20 @@ func (m *Manager) refreshCodex(ctx context.Context, userID string) error {
 	if time.Until(time.UnixMilli(int64(expires))) > refreshCodexWithin {
 		return nil
 	}
-	err := m.renewCodex(ctx, userID, entry)
+	err := v.renewCodex(ctx, userID, entry)
 	if err != nil {
-		if m.codex.failed == nil {
-			m.codex.failed = map[string]time.Time{}
+		if v.codex.failed == nil {
+			v.codex.failed = map[string]time.Time{}
 		}
-		m.codex.failed[userID] = time.Now()
+		v.codex.failed[userID] = time.Now()
 		return err
 	}
-	delete(m.codex.failed, userID)
-	m.ForgetSecrets(userID)
+	delete(v.codex.failed, userID)
+	v.ForgetSecrets(userID)
 	return nil
 }
 
-func (m *Manager) renewCodex(ctx context.Context, userID string, entry map[string]any) error {
+func (v *Vault) renewCodex(ctx context.Context, userID string, entry map[string]any) error {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	form := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {entryString(entry, "refresh")}, "client_id": {codexClientID}}
@@ -190,5 +191,5 @@ func (m *Manager) renewCodex(ctx context.Context, userID string, entry map[strin
 	if err != nil {
 		return err
 	}
-	return m.mergePiCredential(ctx, userID, ProviderCodex, b)
+	return v.MergePiCredential(ctx, userID, catalog.ProviderCodex, b)
 }

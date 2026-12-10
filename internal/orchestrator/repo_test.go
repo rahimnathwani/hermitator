@@ -41,7 +41,7 @@ func TestParseRepo(t *testing.T) {
 func TestStartFromRepo(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	e.m.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
+	e.m.vault.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
 	src := t.TempDir()
 	git := func(args ...string) {
 		cmd := exec.Command("git", append([]string{"-C", src, "-c", "user.name=t", "-c", "user.email=t@example.com"}, args...)...)

@@ -64,10 +64,10 @@ func (m *Manager) ClaudeLogin(ctx context.Context, userID string) (<-chan LoginE
 		if !strings.HasPrefix(tok, "sk-ant-") {
 			return "", errors.New("setup-token printed something that is not a Claude token")
 		}
-		if err := m.PutSecret(ctx, userID, store.SecretClaudeToken, tok); err != nil {
+		if err := m.vault.PutSecret(ctx, userID, store.SecretClaudeToken, tok); err != nil {
 			return "", err
 		}
-		m.ForgetSecrets(userID)
+		m.vault.ForgetSecrets(userID)
 		m.store.ClearNotice(ctx, userID, ClaudeExpiryNotice)
 		return "Claude is connected.", nil
 	}})
@@ -77,7 +77,7 @@ func (m *Manager) ClaudeLogin(ctx context.Context, userID string) (<-chan LoginE
 // one of the user's sandboxes (internal/guestfiles/agy-login.py drives
 // it) like Claude's setup-token, and the token file it writes is stored.
 // The token is Google's OAuth token for the account; agy refreshes it,
-// and each turn's refresh comes back through syncFile.
+// and each turn's refresh comes back through the vault's SyncFile.
 func (m *Manager) AgyLogin(ctx context.Context, userID string) (<-chan LoginEvent, error) {
 	return m.cliLogin(ctx, userID, cliLogin{name: "agy", script: "agy-login.py", save: func(ctx context.Context, tok string) (string, error) {
 		var doc struct {
@@ -88,10 +88,10 @@ func (m *Manager) AgyLogin(ctx context.Context, userID string) (<-chan LoginEven
 		if json.Unmarshal([]byte(tok), &doc) != nil || doc.Token.RefreshToken == "" {
 			return "", errors.New("agy saved something that is not a Google sign-in")
 		}
-		if err := m.PutSecret(ctx, userID, store.SecretAgyToken, strings.TrimSpace(tok)); err != nil {
+		if err := m.vault.PutSecret(ctx, userID, store.SecretAgyToken, strings.TrimSpace(tok)); err != nil {
 			return "", err
 		}
-		m.ForgetSecrets(userID)
+		m.vault.ForgetSecrets(userID)
 		return "Antigravity is connected.", nil
 	}})
 }

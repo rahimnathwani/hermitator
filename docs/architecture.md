@@ -13,6 +13,8 @@ One process on the host, `hermitator serve`, contains:
 | Gateway | `internal/gateway` | One whatsmeow client per linked WhatsApp account. Decrypts media, sends replies, reactions and typing indicators, and runs the QR and phone-number pairing flows. |
 | Messages | `internal/im` | What passes between the gateway and the orchestrator: incoming `Message`s and the `Messenger` that sends answers. Neither imports the other. |
 | Orchestrator | `internal/orchestrator` | Routes messages to agents, runs turns, delivers output, and suspends idle sandboxes. |
+| Vault | `internal/vault` | Users' encrypted secrets, and what a turn gets from them: environment, credential files, values to redact, egress placeholders. Refreshes ChatGPT tokens on the host. Never touches a sandbox. |
+| Catalog | `internal/catalog` | Models, effort levels and pi providers each harness accepts, and the rules for providers users add. No state. |
 | Sandbox runtime | `internal/sandbox` | runsc, OverlayFS, network namespaces and nftables. |
 | Panel | `internal/web` | Server-rendered pages, server-sent events and the terminal WebSocket. |
 | Store | `internal/store` | SQLite in WAL mode. |

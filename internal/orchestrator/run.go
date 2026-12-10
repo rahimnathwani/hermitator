@@ -24,6 +24,7 @@ import (
 	"github.com/rahimnathwani/hermitator/internal/spool"
 	"github.com/rahimnathwani/hermitator/internal/store"
 	"github.com/rahimnathwani/hermitator/internal/turn"
+	"github.com/rahimnathwani/hermitator/internal/vault"
 	"github.com/rahimnathwani/hermitator/internal/wamd"
 )
 
@@ -143,19 +144,19 @@ func (m *Manager) runTurn(a *actor, t *activeTurn, batch []im.Message) bool {
 	if over := m.overCap(ctx, agent); over != "" {
 		return fail(over)
 	}
-	creds, problem := m.credentials(ctx, agent)
+	creds, problem := m.vault.For(ctx, agent)
 	if problem != "" {
 		return fail(problem)
 	}
-	chat.redact = newRedactor(creds.redact)
+	chat.redact = vault.NewRedactor(creds.Redact)
 
 	spec, err := m.Spec(agent)
 	if err != nil {
 		log.Error("spec", "err", err)
 		return fail("⚠️ This agent's sandbox is misconfigured: " + err.Error())
 	}
-	m.usePlaceholders(ctx, agent, spec, &creds)
-	if creds.placeholders && agent.Harness == store.HarnessAgy {
+	m.vault.UsePlaceholders(ctx, agent, spec.TrustsEgress(), &creds)
+	if creds.Placeholders && agent.Harness == store.HarnessAgy {
 		// The proxy cannot yet stand in for a Google sign-in, and handing
 		// agy the real token would break the promise the setting makes.
 		return fail("⚠️ Antigravity cannot run while *Keep them out of the sandbox* is on in Settings: it needs its Google token inside. Turn that off, or /switch this agent to claude or pi.")
@@ -360,19 +361,19 @@ func (m *Manager) turnChat(batch []im.Message) chatRef {
 
 // turnRequest is what the guest is asked to run.
 func (m *Manager) turnRequest(ctx context.Context, t *activeTurn, agent *store.Agent, spec *sandbox.Spec, th *store.Thread, batch []im.Message,
-	creds credentials, prompt string, images []turn.Image, fork bool) turn.Request {
+	creds vault.Credentials, prompt string, images []turn.Image, fork bool) turn.Request {
 	last := batch[len(batch)-1]
 	// The agent's clock shows the owner's time, which schedules use too.
 	loc := m.location(ctx, agent)
 	env := map[string]string{"TZ": loc.String()}
-	for k, v := range creds.env {
+	for k, v := range creds.Env {
 		env[k] = v
 	}
 	for k, v := range m.turnEnv(ctx, spec, t.id, th) {
 		env[k] = v
 	}
 	// /once overrides the agent's model and effort for this turn.
-	model, effort := cmp.Or(agent.Model, creds.model), agent.Effort
+	model, effort := cmp.Or(agent.Model, creds.Model), agent.Effort
 	for _, msg := range batch {
 		if msg.Model != "" {
 			model = msg.Model
@@ -393,7 +394,7 @@ func (m *Manager) turnRequest(ctx context.Context, t *activeTurn, agent *store.A
 		SystemPrompt: m.agentPrompt(spec, loc, last) + credentialsNote(creds) + m.historyNote(ctx, spec, agent, last) + harnessNote(agent.Harness),
 		SteerID:      t.id,
 		Env:          env,
-		Files:        creds.files,
+		Files:        creds.Files,
 		// overCap only looks before the turn; this stops a runaway in it.
 		MaxCostUSD:     m.allowance(ctx, agent),
 		SessionCostUSD: th.SessionCost,
@@ -502,7 +503,7 @@ func (e *turnEvents) handle(line []byte) {
 		return
 	}
 	m, ctx := e.m, e.ctx
-	ev.Text, ev.Detail = e.chat.redact.apply(ev.Text), e.chat.redact.apply(ev.Detail)
+	ev.Text, ev.Detail = e.chat.redact.Apply(ev.Text), e.chat.redact.Apply(ev.Detail)
 	doing := e.t.progress.Load().doing
 	if ev.Type == turn.EventTool {
 		doing = strings.TrimSpace(ev.Tool + " " + ev.Detail)
@@ -515,7 +516,7 @@ func (e *turnEvents) handle(line []byte) {
 	case turn.EventTool:
 		e.rec.Tools++
 	case turn.EventFile:
-		m.syncFile(ctx, e.agent.UserID, ev)
+		m.vault.SyncFile(ctx, e.agent.UserID, ev)
 		return // never publish credentials
 	case turn.EventUsage:
 		m.recordUsage(ctx, e.agent, ev.Windows, e.chat)
@@ -590,7 +591,7 @@ func (m *Manager) finish(ctx context.Context, chat chatRef, rec *store.Turn, res
 	if result != nil {
 		// What is stored and shown is as clean as what is sent.
 		r := *result
-		r.Text = chat.redact.apply(r.Text)
+		r.Text = chat.redact.Apply(r.Text)
 		result = &r
 	}
 	var deliver func()
@@ -873,7 +874,7 @@ func (m *Manager) deliverQueued(ctx context.Context, spec *sandbox.Spec, chat ch
 		}
 		data, err := readRegular(root, in(file))
 		if err == nil {
-			err = chat.sendFile(displayName(file), data, chat.redact.apply(meta.Caption))
+			err = chat.sendFile(displayName(file), data, chat.redact.Apply(meta.Caption))
 		}
 		if err != nil {
 			m.log.Warn("send outbox file", "agent", spec.ID, "file", file, "err", err)
@@ -891,7 +892,7 @@ func (m *Manager) deliverQueued(ctx context.Context, spec *sandbox.Spec, chat ch
 // speak sends text as a voice note, or as text when it cannot be spoken:
 // a reply the user cannot hear is still better than none.
 func (m *Manager) speak(ctx context.Context, chat chatRef, text string) {
-	text = chat.redact.apply(strings.TrimSpace(text))
+	text = chat.redact.Apply(strings.TrimSpace(text))
 	if m.canSpeak() {
 		data, err := m.tts.Speak(ctx, text)
 		if err == nil {
@@ -963,7 +964,7 @@ type chatRef struct {
 	// answers scheduled runs and nobody else.
 	quiet bool
 	// redact keeps secret values out of what the agent sends.
-	redact redactor
+	redact vault.Redactor
 	// quote, when set, is the message the next text sent attaches to.
 	quote *im.Quote
 	// note is the turn's progress message, if it has one yet.
@@ -1112,7 +1113,7 @@ func (c chatRef) deliver(text string) (sent []string) {
 
 // sendAgent delivers the agent's Markdown, converted for WhatsApp.
 func (c chatRef) sendAgent(text string) {
-	text = c.redact.apply(text)
+	text = c.redact.Apply(text)
 	c.sendMarkdown(c.prefix+wamd.Format(text), text)
 	if c.ok() {
 		c.m.recordHistory(c.msg.AccountID, c.msg.Chat, "you (the agent)", text, time.Now())
@@ -1294,16 +1295,16 @@ func (m *Manager) answered(msgs ...im.Message) {
 }
 
 // credentialsNote tells the agent about the secrets and accounts it has.
-func credentialsNote(c credentials) string {
+func credentialsNote(c vault.Credentials) string {
 	var b strings.Builder
-	if len(c.names) > 0 {
-		fmt.Fprintf(&b, "\n- The owner has given you these secrets as environment variables: %s. Use them by name in commands; never print their values or send them anywhere they are not meant for. hermitator removes them from your replies.", strings.Join(c.names, ", "))
+	if len(c.Names) > 0 {
+		fmt.Fprintf(&b, "\n- The owner has given you these secrets as environment variables: %s. Use them by name in commands; never print their values or send them anywhere they are not meant for. hermitator removes them from your replies.", strings.Join(c.Names, ", "))
 	}
-	if c.github != "" {
-		fmt.Fprintf(&b, "\n- git and gh can reach GitHub as %s: GH_TOKEN is set, and git over https uses it.", c.github)
+	if c.GitHub != "" {
+		fmt.Fprintf(&b, "\n- git and gh can reach GitHub as %s: GH_TOKEN is set, and git over https uses it.", c.GitHub)
 	}
-	if c.env["GIT_AUTHOR_NAME"] != "" {
-		fmt.Fprintf(&b, "\n- Your commits are authored as %s <%s>.", c.env["GIT_AUTHOR_NAME"], c.env["GIT_AUTHOR_EMAIL"])
+	if c.Env["GIT_AUTHOR_NAME"] != "" {
+		fmt.Fprintf(&b, "\n- Your commits are authored as %s <%s>.", c.Env["GIT_AUTHOR_NAME"], c.Env["GIT_AUTHOR_EMAIL"])
 	}
 	return b.String()
 }

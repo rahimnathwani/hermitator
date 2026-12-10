@@ -26,6 +26,7 @@ import (
 	"github.com/rahimnathwani/hermitator/internal/orchestrator"
 	"github.com/rahimnathwani/hermitator/internal/sandbox"
 	"github.com/rahimnathwani/hermitator/internal/store"
+	"github.com/rahimnathwani/hermitator/internal/vault"
 )
 
 //go:embed templates static
@@ -49,8 +50,10 @@ type Gateway interface {
 
 // Server serves the control panel.
 type Server struct {
-	Store   *store.Store
-	Agents  *orchestrator.Manager
+	Store  *store.Store
+	Agents *orchestrator.Manager
+	// Vault holds users' secrets and providers.
+	Vault   *vault.Vault
 	Gateway Gateway
 	Images  *sandbox.Images
 	Log     *slog.Logger

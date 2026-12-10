@@ -137,7 +137,7 @@ func (m *Manager) hostCommand(ctx context.Context, acct *store.Account, msg im.M
 				reply("⚠️ Could not read the log: " + err.Error())
 				return
 			}
-			reply("📜 *Recent warnings and errors*\n\n" + m.everySecret(m.ctx).apply(redactTokens(text)))
+			reply("📜 *Recent warnings and errors*\n\n" + m.vault.Everyone(m.ctx).Apply(redactTokens(text)))
 		}()
 	case "image", "images":
 		audit(rest)
@@ -322,25 +322,6 @@ func (m *Manager) notifyUser(ctx context.Context, userID, text string) bool {
 		return true
 	}
 	return false
-}
-
-// everySecret redacts every user's stored secrets, for text that may
-// mention anyone's, such as the server's log.
-func (m *Manager) everySecret(ctx context.Context) redactor {
-	users, _ := m.store.Users(ctx)
-	var values []string
-	for _, u := range users {
-		times, _ := m.store.SecretTimes(ctx, u.ID)
-		for name := range times {
-			v := m.Secret(ctx, u.ID, name)
-			if v == "" {
-				continue
-			}
-			values = append(values, v)
-			values = append(values, secretStrings(v)...)
-		}
-	}
-	return newRedactor(values)
 }
 
 // tokenPattern catches credentials by their shape, for any the store does

@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/rahimnathwani/hermitator/internal/catalog"
 	"github.com/rahimnathwani/hermitator/internal/ids"
 	"github.com/rahimnathwani/hermitator/internal/im"
 	"github.com/rahimnathwani/hermitator/internal/media"
@@ -450,7 +451,7 @@ func (m *Manager) statusText(ctx context.Context, ag *store.Agent, key store.Thr
 	var b strings.Builder
 	fmt.Fprintf(&b, "*%s* · %s", ag.Name, harnessName(ag.Harness))
 	if ag.Harness == store.HarnessPi {
-		fmt.Fprintf(&b, " (%s)", providerOrDefault(ag.PiProvider))
+		fmt.Fprintf(&b, " (%s)", catalog.ProviderOrDefault(ag.PiProvider))
 	}
 	_, def := m.modelChoices(ctx, ag)
 	fmt.Fprintf(&b, "\nModel: %s", describeModel(ag, def))

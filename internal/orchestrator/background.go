@@ -6,6 +6,7 @@ import (
 
 	"github.com/rahimnathwani/hermitator/internal/im"
 	"github.com/rahimnathwani/hermitator/internal/turn"
+	"github.com/rahimnathwani/hermitator/internal/vault"
 
 	"github.com/rahimnathwani/hermitator/internal/sandbox"
 	"github.com/rahimnathwani/hermitator/internal/store"
@@ -29,11 +30,11 @@ func (m *Manager) background(spec *sandbox.Spec, ag *store.Agent) {
 	if !chat.ok() || !outboxPending(spec) {
 		return
 	}
-	creds, problem := m.credentials(m.ctx, ag)
+	creds, problem := m.vault.For(m.ctx, ag)
 	if problem != "" {
-		m.extraCredentials(m.ctx, ag, &creds)
+		m.vault.Extra(m.ctx, ag, &creds)
 	}
-	chat.redact = newRedactor(creds.redact)
+	chat.redact = vault.NewRedactor(creds.Redact)
 	a := m.actor(ag.ID)
 	a.outbox.Lock()
 	now := time.Now()

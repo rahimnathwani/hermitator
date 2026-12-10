@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/rahimnathwani/hermitator/internal/orchestrator"
+	"github.com/rahimnathwani/hermitator/internal/catalog"
 	"github.com/rahimnathwani/hermitator/internal/store"
 )
 
@@ -103,10 +103,10 @@ func modelKey(harness, provider string) string {
 
 // providerName is a pi provider's short display name.
 func providerName(id string) string {
-	if name, ok := orchestrator.CustomName(id); ok {
+	if name, ok := catalog.CustomName(id); ok {
 		return name
 	}
-	for _, p := range orchestrator.PiProviders {
+	for _, p := range catalog.PiProviders {
 		if p.ID == providerOrCodex(id) {
 			return p.Short
 		}
@@ -116,14 +116,14 @@ func providerName(id string) string {
 
 func providerOrCodex(p string) string {
 	if p == "" {
-		return orchestrator.ProviderCodex
+		return catalog.ProviderCodex
 	}
 	return p
 }
 
 // newAgentFields builds the controls for a; providers are the pi providers
 // its owner can choose, and ready is what they have a login or key for.
-func newAgentFields(a *store.Agent, providers []orchestrator.Provider, ready map[string]bool) agentFields {
+func newAgentFields(a *store.Agent, providers []catalog.Provider, ready map[string]bool) agentFields {
 	f := agentFields{
 		ClaudeReady: ready[store.HarnessClaude],
 		AgyReady:    ready[store.HarnessAgy],
@@ -135,8 +135,8 @@ func newAgentFields(a *store.Agent, providers []orchestrator.Provider, ready map
 		PiEffort:     effortChoice(a, store.HarnessPi, "effort_pi"),
 		AgyEffort:    effortChoice(a, store.HarnessAgy, "effort_agy"),
 		Models: []modelSet{
-			modelChoice(a, store.HarnessClaude, "", "", orchestrator.ClaudeModels),
-			modelChoice(a, store.HarnessAgy, "", "", orchestrator.AgyModels),
+			modelChoice(a, store.HarnessClaude, "", "", catalog.ClaudeModels),
+			modelChoice(a, store.HarnessAgy, "", "", catalog.AgyModels),
 		},
 	}
 	f.Provider = seg("provider", providerOrCodex(a.PiProvider))
@@ -146,7 +146,7 @@ func newAgentFields(a *store.Agent, providers []orchestrator.Provider, ready map
 			title = "Your own provider, " + p.Name
 		}
 		f.Provider.Options = append(f.Provider.Options, option{Value: p.ID, Label: p.Short, Title: title})
-		f.Keys = append(f.Keys, providerKey{Provider: p.ID, Name: p.Short, Login: p.ID == orchestrator.ProviderCodex,
+		f.Keys = append(f.Keys, providerKey{Provider: p.ID, Name: p.Short, Login: p.ID == catalog.ProviderCodex,
 			Ready: ready[p.ID], Hidden: p.ID != f.Provider.Current})
 		f.Models = append(f.Models, modelChoice(a, store.HarnessPi, p.ID, p.DefaultModel, p.Models))
 	}
@@ -162,15 +162,15 @@ func (s *Server) ready(ctx context.Context, userID string) map[string]bool {
 	_, deepseek := times[store.SecretDeepSeekKey]
 	_, openrouter := times[store.SecretOpenRouterKey]
 	ready := map[string]bool{
-		store.HarnessClaude:             claude,
-		store.HarnessAgy:                agy,
-		orchestrator.ProviderCodex:      s.Agents.HasPiProvider(ctx, userID, orchestrator.ProviderCodex),
-		orchestrator.ProviderDeepSeek:   deepseek,
-		orchestrator.ProviderOpenRouter: openrouter,
+		store.HarnessClaude:        claude,
+		store.HarnessAgy:           agy,
+		catalog.ProviderCodex:      s.Vault.HasPiProvider(ctx, userID, catalog.ProviderCodex),
+		catalog.ProviderDeepSeek:   deepseek,
+		catalog.ProviderOpenRouter: openrouter,
 	}
 	for name := range times {
 		if own, ok := strings.CutPrefix(name, store.SecretProviderPrefix); ok {
-			ready[orchestrator.CustomProvider(own)] = true
+			ready[catalog.CustomProvider(own)] = true
 		}
 	}
 	return ready
@@ -182,7 +182,7 @@ func effortChoice(a *store.Agent, harness, name string) segmented {
 		current = a.Effort
 	}
 	s := seg(name, current, option{Value: "", Label: "default"})
-	for _, e := range orchestrator.Efforts(harness) {
+	for _, e := range catalog.Efforts(harness) {
 		s.Options = append(s.Options, option{Value: e, Label: e})
 	}
 	return s
@@ -240,7 +240,7 @@ func formModel(r *http.Request, harness, provider string) string {
 // does not take.
 func formEffort(r *http.Request, harness string) string {
 	e := formValue(r, "effort_"+harness)
-	if !slices.Contains(orchestrator.Efforts(harness), e) {
+	if !slices.Contains(catalog.Efforts(harness), e) {
 		return ""
 	}
 	return e

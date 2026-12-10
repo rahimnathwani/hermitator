@@ -39,7 +39,7 @@ func TestAgentOverItsDiskLimitIsStoppedAndItsTurnsWait(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
 	chat := "self@s.whatsapp.net"
-	e.m.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
+	e.m.vault.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
 	e.st.AddOwnerNumber(ctx, e.user.ID, "15550001111")
 	e.link(t, chat)
 	e.m.HandleMessage(ctx, e.msg(chat, "hello", true))
@@ -102,7 +102,7 @@ func TestLowDiskStopsAgentsAndTurnsWaitForRoom(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
 	chat := "self@s.whatsapp.net"
-	e.m.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
+	e.m.vault.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
 	e.link(t, chat)
 	e.m.HandleMessage(ctx, e.msg(chat, "hello", true))
 	e.waitText(t, "*echo:* hello")

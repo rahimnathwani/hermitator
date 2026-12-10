@@ -1,4 +1,4 @@
-package orchestrator
+package vault
 
 import (
 	"context"
@@ -16,14 +16,14 @@ import (
 func TestChatGPTPlaceholders(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	e.m.cfg.EgressKey = []byte("egress test key")
+	e.v.egressKey = []byte("egress test key")
 	soon := time.Now().Add(time.Hour).UnixMilli()
 	stored := `{"openai-codex":{"type":"oauth","access":"real-access","refresh":"real-refresh","expires":` + jsonInt(soon) + `,"accountId":"acct-123"},"other":{"type":"api_key","key":"k"}}`
-	e.m.PutSecret(ctx, e.user.ID, store.SecretPiAuth, stored)
+	e.v.PutSecret(ctx, e.user.ID, store.SecretPiAuth, stored)
 
 	// What the sandbox gets decodes the way pi expects, never expires, and
 	// carries no real token.
-	sb := e.m.sandboxPiAuth(e.user.ID, stored)
+	sb := e.v.SandboxPiAuth(e.user.ID, stored)
 	if strings.Contains(sb, "real-") {
 		t.Fatalf("real tokens in the sandbox's auth.json: %s", sb)
 	}
@@ -41,14 +41,14 @@ func TestChatGPTPlaceholders(t *testing.T) {
 
 	// Read back unchanged, or with another provider added, the real
 	// ChatGPT entry is what is stored.
-	if got := e.m.restorePiAuth(ctx, e.user.ID, sb); got != stored {
+	if got := e.v.RestorePiAuth(ctx, e.user.ID, sb); got != stored {
 		t.Fatalf("untouched file restored as %s", got)
 	}
 	var withNew map[string]json.RawMessage
 	json.Unmarshal([]byte(sb), &withNew)
 	withNew["anthropic"] = json.RawMessage(`{"type":"oauth","access":"a"}`)
 	b, _ := json.Marshal(withNew)
-	got := e.m.restorePiAuth(ctx, e.user.ID, string(b))
+	got := e.v.RestorePiAuth(ctx, e.user.ID, string(b))
 	if !strings.Contains(got, "real-access") || !strings.Contains(got, `"anthropic"`) || strings.Contains(got, "hermitator") {
 		t.Fatalf("restored = %s", got)
 	}
@@ -68,18 +68,18 @@ func TestChatGPTPlaceholders(t *testing.T) {
 	defer srv.Close()
 	defer func(u string) { codexTokenURL = u }(codexTokenURL)
 	codexTokenURL = srv.URL
-	if err := e.m.refreshCodex(ctx, e.user.ID); err != nil {
+	if err := e.v.refreshCodex(ctx, e.user.ID); err != nil {
 		t.Fatal(err)
 	}
-	e.m.refreshCodex(ctx, e.user.ID)
+	e.v.refreshCodex(ctx, e.user.ID)
 	if calls != 1 {
 		t.Fatalf("%d refreshes, want 1", calls)
 	}
-	secrets := e.m.codexSecrets(ctx, e.user.ID)
+	secrets := e.v.codexSecrets(ctx, e.user.ID)
 	if secrets[0].Value != "new-access" || secrets[0].Placeholder != entryString(entry, "access") || secrets[1].Value != "new-refresh" || len(secrets[1].Hosts) != 0 {
 		t.Fatalf("proxy secrets after refresh = %+v", secrets)
 	}
-	if !strings.Contains(e.m.Secret(ctx, e.user.ID, store.SecretPiAuth), `"other"`) {
+	if !strings.Contains(e.v.Secret(ctx, e.user.ID, store.SecretPiAuth), `"other"`) {
 		t.Fatal("refresh dropped another provider")
 	}
 }

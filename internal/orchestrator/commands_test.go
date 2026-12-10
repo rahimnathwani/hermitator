@@ -27,7 +27,7 @@ func reply(msg im.Message, quoted string) im.Message {
 func TestCommandsWorkAsReplies(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	e.m.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
+	e.m.vault.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
 	chat := "self@s.whatsapp.net"
 	e.link(t, chat)
 
@@ -61,7 +61,7 @@ func TestCommandsWorkAsReplies(t *testing.T) {
 func TestScheduleFromChat(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	e.m.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
+	e.m.vault.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
 	chat := "self@s.whatsapp.net"
 	e.link(t, chat)
 
@@ -206,7 +206,7 @@ func TestRenderReplies(t *testing.T) {
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	e := setup(t)
 	ctx := context.Background()
-	e.m.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
+	e.m.vault.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
 	chat := "self@s.whatsapp.net"
 	e.link(t, chat)
 	spec, _ := e.m.Spec(e.agent)
@@ -279,7 +279,7 @@ func TestRenderReplies(t *testing.T) {
 func TestSmallCommands(t *testing.T) {
 	e := setup(t, serial)
 	ctx := context.Background()
-	e.m.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
+	e.m.vault.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
 	chat := "self@s.whatsapp.net"
 	spec, _ := e.m.Spec(e.agent)
 
@@ -395,7 +395,7 @@ func TestRenderScriptParses(t *testing.T) {
 func TestAwakeStillDeliversAndGetSendsOnlyItsFile(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	e.m.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
+	e.m.vault.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
 	chat := "self@s.whatsapp.net"
 	e.link(t, chat)
 	e.m.HandleMessage(ctx, e.msg(chat, "hello", true))
@@ -436,7 +436,7 @@ func TestAwakeStillDeliversAndGetSendsOnlyItsFile(t *testing.T) {
 func TestRepliesToScheduleAndRender(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	e.m.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
+	e.m.vault.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
 	chat := "self@s.whatsapp.net"
 	e.link(t, chat)
 

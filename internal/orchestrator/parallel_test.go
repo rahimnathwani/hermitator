@@ -40,7 +40,7 @@ func (e *env) key(chat string) store.ThreadKey {
 func TestChatsRunAtTheSameTime(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	e.m.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
+	e.m.vault.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
 	one, two := "one@s.whatsapp.net", "two@s.whatsapp.net"
 	e.link(t, one)
 	e.link(t, two)
@@ -96,7 +96,7 @@ func TestChatsRunAtTheSameTime(t *testing.T) {
 func TestOneTurnPerConversation(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	e.m.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
+	e.m.vault.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
 	one := "one@s.whatsapp.net"
 	e.link(t, one)
 	e.m.HandleMessage(ctx, e.msg(one, "go quiet", true))
@@ -117,7 +117,7 @@ func TestOneTurnPerConversation(t *testing.T) {
 func TestStopOnlyThisChat(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	e.m.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
+	e.m.vault.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
 	one, two := "one@s.whatsapp.net", "two@s.whatsapp.net"
 	e.link(t, one)
 	e.link(t, two)
@@ -160,7 +160,7 @@ func TestStopOnlyThisChat(t *testing.T) {
 func TestSpendingLimitRunsOneAtATime(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	e.m.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
+	e.m.vault.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
 	e.st.SetCaps(ctx, e.user.ID, 10, 0)
 	one, two := "one@s.whatsapp.net", "two@s.whatsapp.net"
 	e.link(t, one)

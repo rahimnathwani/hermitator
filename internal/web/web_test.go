@@ -23,11 +23,13 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/rahimnathwani/hermitator/internal/auth"
+	"github.com/rahimnathwani/hermitator/internal/catalog"
 	"github.com/rahimnathwani/hermitator/internal/gateway"
 	"github.com/rahimnathwani/hermitator/internal/orchestrator"
 	"github.com/rahimnathwani/hermitator/internal/sandbox"
 	"github.com/rahimnathwani/hermitator/internal/secrets"
 	"github.com/rahimnathwani/hermitator/internal/store"
+	"github.com/rahimnathwani/hermitator/internal/vault"
 )
 
 type noGateway struct{}
@@ -95,17 +97,18 @@ func setup(t *testing.T) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
+	vlt := vault.New(st, box, nil, "http://test", log)
 	mgr := orchestrator.New(orchestrator.Config{
 		Tools:         tools,
 		AgentsDir:     filepath.Join(root, "agents"),
 		Images:        &sandbox.Images{Dir: images},
 		Subnet:        netip.MustParsePrefix("10.88.0.0/16"),
 		PreviewDomain: "preview.test", PreviewKey: []byte("preview test key"), PreviewLoopback: true,
-	}, st, box, &sandbox.Local{}, log)
+	}, st, vlt, &sandbox.Local{}, log)
 	if err := mgr.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
-	s := &Server{Store: st, Agents: mgr, Gateway: noGateway{}, Images: &sandbox.Images{Dir: images}, Log: log, PublicURL: "http://test", PreviewDomain: "preview.test",
+	s := &Server{Store: st, Agents: mgr, Vault: vlt, Gateway: noGateway{}, Images: &sandbox.Images{Dir: images}, Log: log, PublicURL: "http://test", PreviewDomain: "preview.test",
 		GitHub: func(_ context.Context, token string) (GitHubUser, error) {
 			if token != "gho_good_token_123" {
 				return GitHubUser{}, errors.New("GitHub said 401 Unauthorized")
@@ -509,7 +512,7 @@ func TestKeyHintsLinkToTheKey(t *testing.T) {
 		}
 	}
 	_, settings := alice.get("/settings")
-	for _, p := range orchestrator.PiProviders {
+	for _, p := range catalog.PiProviders {
 		if !strings.Contains(body, `href="/settings#`+p.ID+`"`) || !strings.Contains(settings, `id="`+p.ID+`"`) {
 			t.Fatalf("no link from the agent form to a Settings card with id %q", p.ID)
 		}
@@ -578,7 +581,7 @@ func TestOwnProviders(t *testing.T) {
 	add.Set("models", "qwen3.9-27b")
 	alice.post("/settings/providers", add)
 	p, _ := f.store.Provider(context.Background(), f.users["alice@example.com"].ID, "explabs")
-	if p == nil || strings.Join(p.Models, " ") != "qwen3.9-27b" || f.server.Agents.Secret(context.Background(), p.UserID, store.SecretProviderPrefix+"explabs") != "sk-explabs" {
+	if p == nil || strings.Join(p.Models, " ") != "qwen3.9-27b" || f.server.Vault.Secret(context.Background(), p.UserID, store.SecretProviderPrefix+"explabs") != "sk-explabs" {
 		t.Fatalf("after edit: %+v", p)
 	}
 
@@ -751,13 +754,13 @@ func TestGitHubAndSecrets(t *testing.T) {
 	if u.GitHubLogin != "ada" || u.GitName != "ada" || u.GitEmail != "42+ada@users.noreply.github.com" {
 		t.Fatalf("after connecting: login %q, identity %q <%q>", u.GitHubLogin, u.GitName, u.GitEmail)
 	}
-	if f.server.Agents.Secret(ctx, aliceID, store.SecretGitHubToken) != "gho_good_token_123" {
+	if f.server.Vault.Secret(ctx, aliceID, store.SecretGitHubToken) != "gho_good_token_123" {
 		t.Fatal("token not stored")
 	}
 
 	for name, want := range map[string]bool{"STRIPE_KEY": true, "stripe_key": true, "GH_TOKEN": false, "GIT_ASKPASS": false, "PATH": false, "2FA": false, "A-B": false} {
 		alice.post("/settings/env", url.Values{"name": {name}, "value": {"value-for-" + name}})
-		got := f.server.Agents.Secret(ctx, aliceID, store.SecretEnvPrefix+strings.ToUpper(name)) != ""
+		got := f.server.Vault.Secret(ctx, aliceID, store.SecretEnvPrefix+strings.ToUpper(name)) != ""
 		if got != want {
 			t.Errorf("secret %s saved = %v, want %v", name, got, want)
 		}
@@ -767,11 +770,11 @@ func TestGitHubAndSecrets(t *testing.T) {
 		t.Fatal("the settings page lists secrets wrongly, or shows a value")
 	}
 	alice.post("/settings/env/delete", url.Values{"name": {"STRIPE_KEY"}})
-	if f.server.Agents.Secret(ctx, aliceID, store.SecretEnvPrefix+"STRIPE_KEY") != "" {
+	if f.server.Vault.Secret(ctx, aliceID, store.SecretEnvPrefix+"STRIPE_KEY") != "" {
 		t.Fatal("secret not removed")
 	}
 	alice.post("/settings/github", url.Values{"remove": {"1"}})
-	if u, _ := f.store.User(ctx, aliceID); u.GitHubLogin != "" || f.server.Agents.Secret(ctx, aliceID, store.SecretGitHubToken) != "" {
+	if u, _ := f.store.User(ctx, aliceID); u.GitHubLogin != "" || f.server.Vault.Secret(ctx, aliceID, store.SecretGitHubToken) != "" {
 		t.Fatal("GitHub not disconnected")
 	}
 }

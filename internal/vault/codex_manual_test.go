@@ -1,6 +1,6 @@
 //go:build manual
 
-package orchestrator
+package vault
 
 import (
 	"context"
@@ -22,7 +22,7 @@ import (
 // placeholders gets, through the proxy, using this machine's own ChatGPT
 // login (copied into a temporary home, never refreshed there):
 //
-//	go test -tags manual -run TestRealPiChatGPT -v ./internal/orchestrator
+//	go test -tags manual -run TestRealPiChatGPT -v ./internal/vault
 func TestRealPiChatGPT(t *testing.T) {
 	real, err := os.ReadFile(filepath.Join(os.Getenv("HOME"), ".pi", "agent", "auth.json"))
 	if err != nil {
@@ -30,11 +30,11 @@ func TestRealPiChatGPT(t *testing.T) {
 	}
 	e := setup(t)
 	ctx := context.Background()
-	e.m.cfg.EgressKey = []byte("manual test key")
-	e.m.PutSecret(ctx, e.user.ID, store.SecretPiAuth, string(real))
+	e.v.egressKey = []byte("manual test key")
+	e.v.PutSecret(ctx, e.user.ID, store.SecretPiAuth, string(real))
 	home := t.TempDir()
 	os.MkdirAll(filepath.Join(home, ".pi", "agent"), 0o700)
-	sandbox := e.m.sandboxPiAuth(e.user.ID, string(real))
+	sandbox := e.v.SandboxPiAuth(e.user.ID, string(real))
 	os.WriteFile(filepath.Join(home, ".pi", "agent", "auth.json"), []byte(sandbox), 0o600)
 
 	dir := t.TempDir()
@@ -48,7 +48,7 @@ func TestRealPiChatGPT(t *testing.T) {
 		Log: slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo})),
 		Resolve: func(context.Context, netip.Addr) ([]egress.Secret, bool) {
 			swapped.Add(1)
-			return e.m.codexSecrets(ctx, e.user.ID), true
+			return e.v.codexSecrets(ctx, e.user.ID), true
 		},
 	}
 	l, _ := net.Listen("tcp", "127.0.0.1:0")

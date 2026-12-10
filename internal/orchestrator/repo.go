@@ -13,6 +13,7 @@ import (
 	"github.com/rahimnathwani/hermitator/internal/ids"
 	"github.com/rahimnathwani/hermitator/internal/spool"
 	"github.com/rahimnathwani/hermitator/internal/store"
+	"github.com/rahimnathwani/hermitator/internal/vault"
 )
 
 // Starting an agent from a repository: the host clones it into the
@@ -103,19 +104,19 @@ func (m *Manager) cloneRepo(ctx context.Context, agentID, cloneURL, dir string) 
 	}
 	// The token a turn would get: a placeholder when the owner keeps
 	// credentials out of the sandbox.
-	creds, problem := m.credentials(ctx, ag)
+	creds, problem := m.vault.For(ctx, ag)
 	if problem != "" {
-		m.extraCredentials(ctx, ag, &creds)
+		m.vault.Extra(ctx, ag, &creds)
 	}
-	m.usePlaceholders(ctx, ag, spec, &creds)
+	m.vault.UsePlaceholders(ctx, ag, spec.TrustsEgress(), &creds)
 	client := spec.Spool()
 	out, exit, err := client.Run(ctx, spool.Job{ID: "clone-" + ids.New(), Argv: []string{"sh", "-c", cloneScript},
-		Env: []string{"REPO=" + cloneURL, "DIR=" + dir}, Stdin: []byte(creds.env["GH_TOKEN"] + "\n")})
+		Env: []string{"REPO=" + cloneURL, "DIR=" + dir}, Stdin: []byte(creds.Env["GH_TOKEN"] + "\n")})
 	if err != nil {
 		return err
 	}
 	if !exit.OK() {
-		detail := newRedactor(creds.redact).apply(strings.TrimSpace(string(out)))
+		detail := vault.NewRedactor(creds.Redact).Apply(strings.TrimSpace(string(out)))
 		if len(detail) > 500 {
 			detail = detail[len(detail)-500:]
 		}

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rahimnathwani/hermitator/internal/catalog"
 	"github.com/rahimnathwani/hermitator/internal/orchestrator"
 	"github.com/rahimnathwani/hermitator/internal/store"
 )
@@ -50,9 +51,9 @@ func gitHubUser(ctx context.Context, token string) (GitHubUser, error) {
 func (s *Server) saveGitHub(w http.ResponseWriter, r *http.Request, v *viewer) {
 	ctx := r.Context()
 	if r.FormValue("remove") != "" {
-		s.Agents.PutSecret(ctx, v.User.ID, store.SecretGitHubToken, "")
+		s.Vault.PutSecret(ctx, v.User.ID, store.SecretGitHubToken, "")
 		s.Store.SetGitHubLogin(ctx, v.User.ID, "")
-		s.Agents.ForgetSecrets(v.User.ID)
+		s.Vault.ForgetSecrets(v.User.ID)
 		s.audit(r, v, "secret.delete", store.SecretGitHubToken)
 		s.back(w, r, "/settings", "GitHub disconnected. Agents can no longer push or use gh as you.")
 		return
@@ -71,12 +72,12 @@ func (s *Server) saveGitHub(w http.ResponseWriter, r *http.Request, v *viewer) {
 		s.back(w, r, "/settings", "GitHub did not accept that token: "+err.Error())
 		return
 	}
-	if err := s.Agents.PutSecret(ctx, v.User.ID, store.SecretGitHubToken, token); err != nil {
+	if err := s.Vault.PutSecret(ctx, v.User.ID, store.SecretGitHubToken, token); err != nil {
 		s.back(w, r, "/settings", "Could not save: "+err.Error())
 		return
 	}
 	s.Store.SetGitHubLogin(ctx, v.User.ID, u.Login)
-	s.Agents.ForgetSecrets(v.User.ID)
+	s.Vault.ForgetSecrets(v.User.ID)
 	msg := "Connected to GitHub as @" + u.Login + "."
 	if v.User.GitName == "" || v.User.GitEmail == "" {
 		name, email := u.Name, u.Email
@@ -135,18 +136,18 @@ func (s *Server) saveEnvSecret(w http.ResponseWriter, r *http.Request, v *viewer
 	}
 	var hosts []string
 	for _, h := range strings.FieldsFunc(strings.ToLower(formValue(r, "hosts")), func(r rune) bool { return r == ',' || r == ' ' }) {
-		if !orchestrator.ValidHost(h) {
+		if !catalog.ValidHost(h) {
 			s.back(w, r, "/settings", h+" is not a host name; give names like api.stripe.com, separated by spaces.")
 			return
 		}
 		hosts = append(hosts, h)
 	}
-	if err := s.Agents.PutSecret(r.Context(), v.User.ID, store.SecretEnvPrefix+name, value); err != nil {
+	if err := s.Vault.PutSecret(r.Context(), v.User.ID, store.SecretEnvPrefix+name, value); err != nil {
 		s.back(w, r, "/settings", "Could not save: "+err.Error())
 		return
 	}
 	s.Store.SetSecretHosts(r.Context(), v.User.ID, name, hosts)
-	s.Agents.ForgetSecrets(v.User.ID)
+	s.Vault.ForgetSecrets(v.User.ID)
 	s.audit(r, v, "secret.put", store.SecretEnvPrefix+name)
 	s.back(w, r, "/settings", "Saved "+name+". Agents have it from their next message.")
 }
@@ -157,9 +158,9 @@ func (s *Server) deleteEnvSecret(w http.ResponseWriter, r *http.Request, v *view
 		http.NotFound(w, r)
 		return
 	}
-	s.Agents.PutSecret(r.Context(), v.User.ID, store.SecretEnvPrefix+name, "")
+	s.Vault.PutSecret(r.Context(), v.User.ID, store.SecretEnvPrefix+name, "")
 	s.Store.SetSecretHosts(r.Context(), v.User.ID, name, nil)
-	s.Agents.ForgetSecrets(v.User.ID)
+	s.Vault.ForgetSecrets(v.User.ID)
 	s.audit(r, v, "secret.delete", store.SecretEnvPrefix+name)
 	s.back(w, r, "/settings", "Removed "+name+".")
 }

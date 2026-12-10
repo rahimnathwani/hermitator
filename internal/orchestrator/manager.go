@@ -15,8 +15,8 @@ import (
 
 	"github.com/rahimnathwani/hermitator/internal/im"
 	"github.com/rahimnathwani/hermitator/internal/sandbox"
-	"github.com/rahimnathwani/hermitator/internal/secrets"
 	"github.com/rahimnathwani/hermitator/internal/store"
+	"github.com/rahimnathwani/hermitator/internal/vault"
 )
 
 // Config holds the orchestrator's settings.
@@ -53,9 +53,6 @@ type Config struct {
 	ProgressEvery time.Duration
 	// ResendInterval is how often texts that failed to send are retried.
 	ResendInterval time.Duration
-	// EgressKey derives credential placeholders; set when the egress
-	// proxy runs on this host.
-	EgressKey []byte
 	// PublicURL is the web UI's address, used in replies.
 	PublicURL string
 	// CompactAbove overrides the conversation size, in tokens, compacted
@@ -91,14 +88,12 @@ type Config struct {
 type Manager struct {
 	cfg   Config
 	store *store.Store
-	box   *secrets.Box
+	vault *vault.Vault
 	rt    sandbox.Runtime
 	log   *slog.Logger
 	hub   hub
 
 	msgr    im.Messenger
-	egress  egressCache
-	codex   codexState
 	claude  claudeLogins
 	replies sentReplies
 	// bg counts background deliveries in flight, and loops the goroutines
@@ -122,7 +117,7 @@ type Manager struct {
 }
 
 // New creates a Manager. Call Start before handing it messages.
-func New(cfg Config, st *store.Store, box *secrets.Box, rt sandbox.Runtime, log *slog.Logger) *Manager {
+func New(cfg Config, st *store.Store, v *vault.Vault, rt sandbox.Runtime, log *slog.Logger) *Manager {
 	if cfg.Debounce == 0 {
 		cfg.Debounce = 1500 * time.Millisecond
 	}
@@ -162,7 +157,7 @@ func New(cfg Config, st *store.Store, box *secrets.Box, rt sandbox.Runtime, log 
 	if cfg.DiskUsed == nil {
 		cfg.DiskUsed = (*sandbox.Spec).DiskUsage
 	}
-	return &Manager{cfg: cfg, store: st, box: box, rt: rt, log: log, actors: map[string]*actor{}, checking: map[string]bool{}, msgr: nopMessenger{}}
+	return &Manager{cfg: cfg, store: st, vault: v, rt: rt, log: log, actors: map[string]*actor{}, checking: map[string]bool{}, msgr: nopMessenger{}}
 }
 
 // SetMessenger connects the manager to the chat gateway.

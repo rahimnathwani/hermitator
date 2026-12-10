@@ -16,12 +16,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rahimnathwani/hermitator/internal/catalog"
 	"github.com/rahimnathwani/hermitator/internal/guestfiles"
 	"github.com/rahimnathwani/hermitator/internal/im"
 	"github.com/rahimnathwani/hermitator/internal/sandbox"
 	"github.com/rahimnathwani/hermitator/internal/secrets"
 	"github.com/rahimnathwani/hermitator/internal/store"
 	"github.com/rahimnathwani/hermitator/internal/turn"
+	"github.com/rahimnathwani/hermitator/internal/vault"
 )
 
 var guestBinary string
@@ -250,7 +252,12 @@ type env struct {
 // other chats wait behind a running turn.
 func serial(c *Config) { c.Parallel = 1 }
 
-func setup(t *testing.T, opts ...func(*Config)) *env {
+// egressKey, passed to setup, turns the egress proxy on.
+type egressKey []byte
+
+// setup starts a manager on the local runtime. Options are func(*Config)
+// or an egressKey.
+func setup(t *testing.T, opts ...any) *env {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	root := t.TempDir()
@@ -296,10 +303,18 @@ func setup(t *testing.T, opts ...func(*Config)) *env {
 		ResendInterval: 100 * time.Millisecond,
 		PublicURL:      "https://hermitator.example.com",
 	}
+	var key []byte
 	for _, opt := range opts {
-		opt(&cfg)
+		switch o := opt.(type) {
+		case func(*Config):
+			o(&cfg)
+		case egressKey:
+			key = o
+		default:
+			t.Fatalf("setup option %T", opt)
+		}
 	}
-	m := New(cfg, st, box, rt, log)
+	m := New(cfg, st, vault.New(st, box, key, cfg.PublicURL, log), rt, log)
 	rec := &recorder{ch: make(chan sent, 100)}
 	m.SetMessenger(rec)
 	if err := m.Start(ctx); err != nil {
@@ -376,7 +391,7 @@ func TestTurnEndToEnd(t *testing.T) {
 		t.Fatalf("missing-token reaction = %q", got.body)
 	}
 
-	e.m.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
+	e.m.vault.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
 	e.m.HandleMessage(ctx, e.msg(chat, "hello there", true))
 	if got := e.rec.wait(t, "react"); got.body != "⏳" {
 		t.Fatalf("first reaction = %q", got.body)
@@ -429,7 +444,7 @@ func TestAbort(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
 	chat := "self@s.whatsapp.net"
-	e.m.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
+	e.m.vault.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
 	e.link(t, chat)
 	e.m.HandleMessage(ctx, e.msg(chat, "sleep for a while", true))
 	e.rec.wait(t, "react") // ⏳
@@ -470,7 +485,7 @@ func (e *env) quiet(t *testing.T, chat string) {
 func TestAgentNumber(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	e.m.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
+	e.m.vault.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
 	const me, stranger = "447700900123", "15550001111"
 
 	// Strangers messaging the agent's number get nothing, commands included.
@@ -505,7 +520,7 @@ func TestAgentNumber(t *testing.T) {
 func TestFallbackOnlyServesTheOwner(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	e.m.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
+	e.m.vault.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
 	e.st.AddOwnerNumber(ctx, e.user.ID, "447700900123")
 	e.st.SetAccountFallback(ctx, e.acct.ID, e.agent.ID)
 
@@ -552,7 +567,7 @@ func TestPersonalNumber(t *testing.T) {
 	ctx := context.Background()
 	e.st.SetAccountKind(ctx, e.acct.ID, store.KindPersonal)
 	e.st.SetAccountFallback(ctx, e.acct.ID, e.agent.ID)
-	e.m.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
+	e.m.vault.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
 
 	// Friends writing to the owner, and the owner writing to friends, are
 	// none of hermitator's business.
@@ -623,7 +638,7 @@ func TestHeldMessagesWaitForATrigger(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
 	const me, friend = "447700900123", "15550001111"
-	e.m.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
+	e.m.vault.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
 	e.st.AddOwnerNumber(ctx, e.user.ID, me)
 
 	code, _, _ := e.m.LinkCode(ctx, e.agent.ID, false)
@@ -687,7 +702,7 @@ func TestHeldMessagesWaitForATrigger(t *testing.T) {
 func TestEachChatGetsItsOwnTurn(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	e.m.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
+	e.m.vault.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
 	e.link(t, "one@s.whatsapp.net")
 	e.link(t, "two@s.whatsapp.net")
 	e.m.HandleMessage(ctx, e.msg("one@s.whatsapp.net", "first chat", true))
@@ -707,7 +722,7 @@ func TestEachChatGetsItsOwnTurn(t *testing.T) {
 func TestQueuedMessagesAreMarked(t *testing.T) {
 	e := setup(t, serial)
 	ctx := context.Background()
-	e.m.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
+	e.m.vault.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
 	e.link(t, "one@s.whatsapp.net")
 	e.link(t, "two@s.whatsapp.net")
 	e.m.HandleMessage(ctx, e.msg("one@s.whatsapp.net", "go quiet for a bit", true))
@@ -764,7 +779,7 @@ func TestLateMessagesCarryTheirAge(t *testing.T) {
 func TestSlashWordsThatAreNotCommands(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	e.m.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
+	e.m.vault.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
 	chat := "self@s.whatsapp.net"
 	e.link(t, chat)
 	for _, c := range []struct{ text, want string }{
@@ -792,7 +807,7 @@ func TestSlashWordsThatAreNotCommands(t *testing.T) {
 func TestCompactCommand(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	e.m.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
+	e.m.vault.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
 	chat := "self@s.whatsapp.net"
 	e.link(t, chat)
 	e.m.HandleMessage(ctx, e.msg(chat, "/compact", true))
@@ -823,7 +838,7 @@ func TestCompactCommand(t *testing.T) {
 func TestStatusWhileWorking(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	e.m.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
+	e.m.vault.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
 	chat := "self@s.whatsapp.net"
 	e.link(t, chat)
 	e.m.HandleMessage(ctx, e.msg(chat, "go quiet", true))
@@ -853,7 +868,7 @@ func TestStatusWhileWorking(t *testing.T) {
 func TestRepliesQuoteWhenUnclear(t *testing.T) {
 	e := setup(t, serial)
 	ctx := context.Background()
-	e.m.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
+	e.m.vault.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
 	chat := "self@s.whatsapp.net"
 	e.link(t, chat)
 	e.m.HandleMessage(ctx, e.msg(chat, "quick one", true))
@@ -894,7 +909,7 @@ func TestRepliesQuoteWhenUnclear(t *testing.T) {
 func TestProgressNote(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	e.m.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
+	e.m.vault.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
 	chat := "self@s.whatsapp.net"
 	e.link(t, chat)
 	e.m.HandleMessage(ctx, e.msg(chat, "quick one", true))
@@ -929,7 +944,7 @@ func TestProgressNote(t *testing.T) {
 func TestStopReaction(t *testing.T) {
 	e := setup(t, serial)
 	ctx := context.Background()
-	e.m.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
+	e.m.vault.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
 	chat, other := "self@s.whatsapp.net", "other@s.whatsapp.net"
 	e.link(t, chat)
 	e.link(t, other)
@@ -985,7 +1000,7 @@ func TestStopReaction(t *testing.T) {
 func TestEditedMessages(t *testing.T) {
 	e := setup(t, serial)
 	ctx := context.Background()
-	e.m.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
+	e.m.vault.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
 	chat, other := "self@s.whatsapp.net", "other@s.whatsapp.net"
 	e.link(t, chat)
 	e.link(t, other)
@@ -1031,7 +1046,7 @@ func (fakeSpeaker) Speak(_ context.Context, text string) ([]byte, error) {
 func TestVoiceReplies(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	e.m.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
+	e.m.vault.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
 	chat := "self@s.whatsapp.net"
 	e.link(t, chat)
 	e.m.HandleMessage(ctx, e.msg(chat, "say it", true))
@@ -1073,7 +1088,7 @@ func TestMentionsName(t *testing.T) {
 func TestUpgradeImage(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	e.m.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
+	e.m.vault.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
 	e.link(t, "self@s.whatsapp.net")
 	e.m.HandleMessage(ctx, e.msg("self@s.whatsapp.net", "hello", true))
 	e.rec.wait(t, "text")
@@ -1121,7 +1136,7 @@ func TestAgentsMoveWhenTheSubnetChanges(t *testing.T) {
 	}
 	cfg := e.m.cfg
 	cfg.Subnet = netip.MustParsePrefix("10.231.0.0/16")
-	m2 := New(cfg, e.st, e.m.box, &sandbox.Local{}, e.m.log)
+	m2 := New(cfg, e.st, e.m.vault, &sandbox.Local{}, e.m.log)
 	if err := m2.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -1141,7 +1156,7 @@ func (e *env) lastArgs(t *testing.T) string {
 func TestModelAndEffort(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	e.m.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
+	e.m.vault.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
 	chat := "self@s.whatsapp.net"
 	e.link(t, chat)
 	say := func(text string) string {
@@ -1213,13 +1228,13 @@ func TestParseOnce(t *testing.T) {
 		{"claude-opus-5-5 low: hi", "claude-opus-5-5", "low", "hi"},
 	}
 	for _, c := range cases {
-		m, e, text := parseOnce(claude, ClaudeModels, c.in)
+		m, e, text := parseOnce(claude, catalog.ClaudeModels, c.in)
 		if m != c.model || e != c.effort || text != c.text {
 			t.Errorf("parseOnce(%q) = %q, %q, %q; want %q, %q, %q", c.in, m, e, text, c.model, c.effort, c.text)
 		}
 	}
-	pi := &store.Agent{Harness: store.HarnessPi, PiProvider: ProviderDeepSeek}
-	if m, e, text := parseOnce(pi, PiModels[ProviderDeepSeek], "deepseek-flash minimal: hi"); m != "deepseek-flash" || e != "minimal" || text != "hi" {
+	pi := &store.Agent{Harness: store.HarnessPi, PiProvider: catalog.ProviderDeepSeek}
+	if m, e, text := parseOnce(pi, catalog.PiModels[catalog.ProviderDeepSeek], "deepseek-flash minimal: hi"); m != "deepseek-flash" || e != "minimal" || text != "hi" {
 		t.Errorf("pi parseOnce = %q, %q, %q", m, e, text)
 	}
 }
@@ -1227,7 +1242,7 @@ func TestParseOnce(t *testing.T) {
 func TestRetryAfterAFailure(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	e.m.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
+	e.m.vault.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
 	chat := "self@s.whatsapp.net"
 	e.link(t, chat)
 	say := func(text string) { e.m.HandleMessage(ctx, e.msg(chat, text, true)) }
@@ -1256,7 +1271,7 @@ func TestRetryAfterAFailure(t *testing.T) {
 func TestSilentTurnIsAFailure(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	e.m.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
+	e.m.vault.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
 	chat := "self@s.whatsapp.net"
 	e.link(t, chat)
 	e.m.HandleMessage(ctx, e.msg(chat, "say nothing", true))
@@ -1276,7 +1291,7 @@ func TestSilentTurnIsAFailure(t *testing.T) {
 func TestRestartTellsTheChat(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	e.m.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
+	e.m.vault.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
 	chat := "self@s.whatsapp.net"
 	e.link(t, chat)
 	e.m.cfg.RetryNoticeDelay = 10 * time.Millisecond
@@ -1321,7 +1336,7 @@ func TestShellCommand(t *testing.T) {
 func TestScheduledTasks(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	e.m.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
+	e.m.vault.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
 	chat := "self@s.whatsapp.net"
 	e.link(t, chat)
 
@@ -1374,7 +1389,7 @@ func TestScheduledTasks(t *testing.T) {
 func TestQuietScheduledRuns(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	e.m.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
+	e.m.vault.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
 	chat := "self@s.whatsapp.net"
 	e.link(t, chat)
 	task := &store.Task{AgentID: e.agent.ID, AccountID: e.acct.ID, ChatJID: chat, Name: "watch", Prompt: "tell me if there is anything, or nothing new",
@@ -1419,8 +1434,8 @@ func TestQuietScheduledRuns(t *testing.T) {
 func TestTaskChecks(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	e.m.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
-	e.m.PutSecret(ctx, e.user.ID, store.SecretEnvPrefix+"WATCH_TOKEN", "s3cret-value")
+	e.m.vault.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
+	e.m.vault.PutSecret(ctx, e.user.ID, store.SecretEnvPrefix+"WATCH_TOKEN", "s3cret-value")
 	chat := "self@s.whatsapp.net"
 	e.link(t, chat)
 	task := func(name, check string) *store.Task {
@@ -1527,7 +1542,7 @@ func TestScheduleValidation(t *testing.T) {
 func TestSpendingCaps(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	e.m.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
+	e.m.vault.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
 	chat := "self@s.whatsapp.net"
 	e.link(t, chat)
 	say := func(text string) { e.m.HandleMessage(ctx, e.msg(chat, text, true)) }
@@ -1558,7 +1573,7 @@ func TestSpendingCaps(t *testing.T) {
 func TestSpendingCapInsideATurn(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	e.m.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
+	e.m.vault.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
 	chat := "self@s.whatsapp.net"
 	e.link(t, chat)
 	say := func(text string) { e.m.HandleMessage(ctx, e.msg(chat, text, true)) }
@@ -1593,7 +1608,7 @@ func TestSpendingCapInsideATurn(t *testing.T) {
 func TestFailedSendsAreRetried(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	e.m.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
+	e.m.vault.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
 	chat := "self@s.whatsapp.net"
 	e.link(t, chat)
 	e.rec.failTexts.Store(2)
@@ -1620,7 +1635,7 @@ func TestFailedSendsAreRetried(t *testing.T) {
 func TestNotifyStartsATurn(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	e.m.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
+	e.m.vault.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
 	chat := "self@s.whatsapp.net"
 	e.link(t, chat)
 	e.m.HandleMessage(ctx, e.msg(chat, "run the suite", true))
@@ -1681,7 +1696,7 @@ func TestMessagesStayPendingUntilATurnTakesThem(t *testing.T) {
 func TestBackgroundMessages(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	e.m.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
+	e.m.vault.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
 	chat := "self@s.whatsapp.net"
 	e.link(t, chat)
 	e.m.HandleMessage(ctx, e.msg(chat, "run it in the background", true))
@@ -1695,7 +1710,7 @@ func TestBackgroundMessages(t *testing.T) {
 func TestUsageAndPlan(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	e.m.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
+	e.m.vault.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
 	chat := "self@s.whatsapp.net"
 	e.link(t, chat)
 	say := func(text string) string {
@@ -1735,7 +1750,7 @@ func TestUsageAndPlan(t *testing.T) {
 func TestSessionsResumeFork(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	e.m.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
+	e.m.vault.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
 	chat := "self@s.whatsapp.net"
 	e.link(t, chat)
 	say := func(text string) string {
@@ -1775,7 +1790,7 @@ func TestSessionsResumeFork(t *testing.T) {
 func TestSteeringARunningTurn(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	e.m.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
+	e.m.vault.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
 	chat := "self@s.whatsapp.net"
 	e.link(t, chat)
 	e.m.HandleMessage(ctx, e.msg(chat, "steer me", true))
@@ -1806,9 +1821,9 @@ func TestSteeringARunningTurn(t *testing.T) {
 func TestSecretsReachTheAgentButNotTheChat(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	e.m.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
-	e.m.PutSecret(ctx, e.user.ID, store.SecretEnvPrefix+"STRIPE_KEY", "sk_live_abcdefgh12345")
-	e.m.PutSecret(ctx, e.user.ID, store.SecretGitHubToken, "github_pat_0123456789abcdef")
+	e.m.vault.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
+	e.m.vault.PutSecret(ctx, e.user.ID, store.SecretEnvPrefix+"STRIPE_KEY", "sk_live_abcdefgh12345")
+	e.m.vault.PutSecret(ctx, e.user.ID, store.SecretGitHubToken, "github_pat_0123456789abcdef")
 	e.st.SetGitIdentity(ctx, e.user.ID, "Ada Lovelace", "ada@example.com")
 	e.st.SetGitHubLogin(ctx, e.user.ID, "ada")
 	chat := "self@s.whatsapp.net"
@@ -1832,21 +1847,11 @@ func TestSecretsReachTheAgentButNotTheChat(t *testing.T) {
 	}
 }
 
-func TestRedactor(t *testing.T) {
-	r := newRedactor([]string{"short", "abcdefgh", "abcdefgh-longer-secret"})
-	if got := r.apply("x abcdefgh-longer-secret y abcdefgh z short"); got != "x [secret removed] y [secret removed] z short" {
-		t.Fatalf("apply = %q", got)
-	}
-	if got := secretStrings(`{"openai-codex":{"access":"eyJhbGciOiJSUzI1NiJ9.payload.sig","type":"oauth","expires":123}}`); len(got) != 1 {
-		t.Fatalf("secretStrings = %q", got)
-	}
-}
-
 func TestStallWarning(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
 	e.m.cfg.StallAfter = 1500 * time.Millisecond
-	e.m.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
+	e.m.vault.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
 	chat := "self@s.whatsapp.net"
 	e.link(t, chat)
 	e.m.HandleMessage(ctx, e.msg(chat, "go quiet", true))
@@ -1885,7 +1890,7 @@ func TestWorkAtRisk(t *testing.T) {
 func TestAgentAsksWithAPoll(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	e.m.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
+	e.m.vault.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
 	chat := "self@s.whatsapp.net"
 	e.link(t, chat)
 	e.m.HandleMessage(ctx, e.msg(chat, "ask me", true))
@@ -1906,13 +1911,12 @@ func TestAgentAsksWithAPoll(t *testing.T) {
 }
 
 func TestPlaceholdersInsteadOfCredentials(t *testing.T) {
-	e := setup(t)
+	e := setup(t, egressKey("egress test key"))
 	ctx := context.Background()
-	e.m.cfg.EgressKey = []byte("egress test key")
-	e.m.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
-	e.m.PutSecret(ctx, e.user.ID, store.SecretEnvPrefix+"STRIPE_KEY", "sk_live_abcdefgh12345")
+	e.m.vault.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
+	e.m.vault.PutSecret(ctx, e.user.ID, store.SecretEnvPrefix+"STRIPE_KEY", "sk_live_abcdefgh12345")
 	e.st.SetSecretHosts(ctx, e.user.ID, "STRIPE_KEY", []string{"api.stripe.com"})
-	e.m.PutSecret(ctx, e.user.ID, store.SecretGitHubToken, "github_pat_0123456789abcdef")
+	e.m.vault.PutSecret(ctx, e.user.ID, store.SecretGitHubToken, "github_pat_0123456789abcdef")
 	chat := "self@s.whatsapp.net"
 	e.link(t, chat)
 
@@ -1945,7 +1949,7 @@ func TestPlaceholdersInsteadOfCredentials(t *testing.T) {
 
 	// The proxy maps them back, each to its own hosts.
 	ag, _ := e.st.Agent(ctx, e.agent.ID)
-	secrets, ok := e.m.EgressSecrets(ctx, netip.MustParseAddr(ag.IP))
+	secrets, ok := e.m.vault.EgressSecrets(ctx, netip.MustParseAddr(ag.IP))
 	if !ok {
 		t.Fatal("the proxy does not know the agent")
 	}
@@ -1959,7 +1963,7 @@ func TestPlaceholdersInsteadOfCredentials(t *testing.T) {
 	if len(want) != 0 {
 		t.Fatalf("the proxy lacks %v", want)
 	}
-	if _, ok := e.m.EgressSecrets(ctx, netip.MustParseAddr("10.88.9.9")); ok {
+	if _, ok := e.m.vault.EgressSecrets(ctx, netip.MustParseAddr("10.88.9.9")); ok {
 		t.Fatal("the proxy served an address that is no agent's")
 	}
 }
@@ -1975,7 +1979,7 @@ func (f fakeSTT) Transcribe(_ context.Context, _, prompt string) (string, error)
 func TestChatHistoryAndVocabulary(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	e.m.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
+	e.m.vault.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
 	stt := fakeSTT{prompt: make(chan string, 4)}
 	e.m.SetTranscriber(stt)
 	chat := "self@s.whatsapp.net"
@@ -2074,7 +2078,7 @@ func TestPreviewCommands(t *testing.T) {
 func TestChatsHaveSeparateConversations(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	e.m.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
+	e.m.vault.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
 	a, b := "self@s.whatsapp.net", "other@s.whatsapp.net"
 	e.link(t, a)
 	e.link(t, b)
@@ -2147,7 +2151,7 @@ func TestChatsHaveSeparateConversations(t *testing.T) {
 func TestBackgroundOutputGoesToItsChat(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	e.m.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
+	e.m.vault.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
 	a, b := "self@s.whatsapp.net", "other@s.whatsapp.net"
 	e.link(t, a)
 	e.link(t, b)
@@ -2192,7 +2196,7 @@ func TestRequestsAnsweredBeforeAnyChat(t *testing.T) {
 func TestCompactBeforeSleep(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	e.m.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
+	e.m.vault.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
 	chat := "self@s.whatsapp.net"
 	e.link(t, chat)
 	e.m.HandleMessage(ctx, e.msg(chat, "fill up", true))
@@ -2243,7 +2247,7 @@ func TestCompactBeforeSleep(t *testing.T) {
 func TestReviewBeforeSleep(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	e.m.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
+	e.m.vault.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
 	chat := "self@s.whatsapp.net"
 	e.link(t, chat)
 	spec, _ := e.m.Spec(e.agent)
@@ -2364,13 +2368,13 @@ func TestPromptMatchesTheGuest(t *testing.T) {
 func TestCompactWithoutCredentialsSleeps(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	e.m.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
+	e.m.vault.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
 	chat := "self@s.whatsapp.net"
 	e.link(t, chat)
 	e.m.HandleMessage(ctx, e.msg(chat, "fill up", true))
 	e.rec.wait(t, "text")
 	e.idle(t)
-	e.m.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "")
+	e.m.vault.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "")
 	ag, _ := e.st.Agent(ctx, e.agent.ID)
 	ag.IdleTimeout = time.Second
 	e.st.UpdateAgentSettings(ctx, ag)
@@ -2399,7 +2403,7 @@ func TestCompactWithoutCredentialsSleeps(t *testing.T) {
 func TestTranscriptsSayWhatWasSent(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	e.m.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
+	e.m.vault.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
 	e.m.SetTranscriber(fakeSTT{prompt: make(chan string, 4)})
 	chat := "self@s.whatsapp.net"
 	e.link(t, chat)
@@ -2426,7 +2430,7 @@ func TestTranscriptsSayWhatWasSent(t *testing.T) {
 func TestOverlongTurnIsRecorded(t *testing.T) {
 	e := setup(t, func(c *Config) { c.MaxTurn = time.Second })
 	ctx := context.Background()
-	e.m.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
+	e.m.vault.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
 	chat := "self@s.whatsapp.net"
 	e.link(t, chat)
 	e.m.HandleMessage(ctx, e.msg(chat, "go quiet", true))

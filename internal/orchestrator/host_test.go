@@ -99,7 +99,7 @@ func TestHostLogsAreRedacted(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
 	e.st.SetHostOperator(ctx, e.user.ID, true)
-	e.m.PutSecret(ctx, e.user.ID, store.SecretEnvPrefix+"STRIPE_KEY", "rk_live_abcdefghijklmnop")
+	e.m.vault.PutSecret(ctx, e.user.ID, store.SecretEnvPrefix+"STRIPE_KEY", "rk_live_abcdefghijklmnop")
 	h := &fakeHost{logs: "WARN task check failed err=rk_live_abcdefghijklmnop\nERROR clone token=ghp_ABCDEFGHIJKLMNOPQRSTUVWX"}
 	e.m.SetHost(h)
 	const me = "447700900123"

@@ -3,66 +3,11 @@ package orchestrator
 import (
 	"context"
 	"fmt"
-	"slices"
 	"strings"
 
+	"github.com/rahimnathwani/hermitator/internal/catalog"
 	"github.com/rahimnathwani/hermitator/internal/store"
 )
-
-// What the harnesses accept. Model lists are suggestions: anything else is
-// passed through, so new models work without a hermitator release.
-var (
-	// ClaudeModels are the aliases Claude Code resolves to its latest models.
-	ClaudeModels = []string{"fable", "opus", "sonnet", "haiku"}
-	// ClaudeEfforts are Claude Code's --effort levels.
-	ClaudeEfforts = []string{"low", "medium", "high", "xhigh", "max"}
-	// AgyModels are what Antigravity offers, without a thinking level;
-	// AgyEfforts are its thinking levels.
-	AgyModels  = []string{"gemini-4-neon", "gemini-4-argon", "gemini-4-hydrogen", "gemini-3.8-flash", "claude-opus-5-5", "claude-sonnet-5-5", "gpt-oss-120b-medium"}
-	AgyEfforts = []string{"low", "medium", "high", "xhigh"}
-	// PiEfforts are pi's --thinking levels.
-	PiEfforts = []string{"off", "minimal", "low", "medium", "high", "xhigh", "max"}
-	// PiModels are suggestions per pi provider.
-	PiModels = map[string][]string{
-		ProviderCodex:      {"gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna", "gpt-6-astra", "gpt-5.6-terra", "gpt-5.6-sol", "gpt-5.6-luna", "gpt-5.5"},
-		ProviderDeepSeek:   {"deepseek-v4-pro", "deepseek-flash"},
-		ProviderOpenRouter: {"~anthropic/claude-sonnet-latest", "~anthropic/claude-opus-latest", "~openai/gpt-sol-latest", "~google/gemini-pro-latest", "~deepseek/deepseek-pro-latest", "~moonshotai/kimi-latest", "~z-ai/glm-latest"},
-	}
-)
-
-// Efforts lists the effort levels a harness accepts.
-func Efforts(harness string) []string {
-	switch harness {
-	case store.HarnessPi:
-		return PiEfforts
-	case store.HarnessAgy:
-		return AgyEfforts
-	}
-	return ClaudeEfforts
-}
-
-// ModelSuggestions lists likely models for an agent on Claude Code or one
-// of hermitator's own pi providers.
-func ModelSuggestions(harness, provider string) []string {
-	switch harness {
-	case store.HarnessPi:
-		return PiModels[providerOrDefault(provider)]
-	case store.HarnessAgy:
-		return AgyModels
-	}
-	return ClaudeModels
-}
-
-func validEffort(harness, effort string) bool {
-	return effort == "" || slices.Contains(Efforts(harness), effort)
-}
-
-func knownModel(harness string, suggested []string, model string) bool {
-	if harness == store.HarnessClaude && strings.HasPrefix(model, "claude-") {
-		return true
-	}
-	return slices.Contains(suggested, model)
-}
 
 // fitHarness drops a model or effort that only made sense for the harness
 // an agent is leaving: "opus" means nothing to pi, nor "minimal" to Claude.
@@ -73,7 +18,7 @@ func fitHarness(prev, next *store.Agent) {
 	if next.Model == prev.Model {
 		next.Model = ""
 	}
-	if !validEffort(next.Harness, next.Effort) {
+	if !catalog.ValidEffort(next.Harness, next.Effort) {
 		next.Effort = ""
 	}
 }
@@ -93,16 +38,6 @@ func describeModel(ag *store.Agent, def string) string {
 		effort = "default"
 	}
 	return fmt.Sprintf("%s at %s effort", model, effort)
-}
-
-// DefaultModelFor returns the model pi uses for a provider when none is set.
-func DefaultModelFor(provider string) string {
-	for _, p := range PiProviders {
-		if p.ID == providerOrDefault(provider) {
-			return p.DefaultModel
-		}
-	}
-	return ""
 }
 
 // modelCommand handles /model.
@@ -129,7 +64,7 @@ func (m *Manager) modelCommand(ctx context.Context, ag *store.Agent, arg string,
 	}
 	ag.Model = model
 	text := fmt.Sprintf("🧠 From the next message, *%s* uses %s. The conversation carries on.", ag.Name, describeModel(ag, def))
-	if model != "" && !knownModel(ag.Harness, suggested, model) {
+	if model != "" && !catalog.KnownModel(ag.Harness, suggested, model) {
 		text += fmt.Sprintf("\n\nI do not recognise %q; if it is wrong, the next turn will fail with the provider's own error. Usual choices: %s.", model, choices)
 	}
 	reply(text)
@@ -137,7 +72,7 @@ func (m *Manager) modelCommand(ctx context.Context, ag *store.Agent, arg string,
 
 // effortCommand handles /effort.
 func (m *Manager) effortCommand(ctx context.Context, ag *store.Agent, arg string, reply func(string)) {
-	levels := strings.Join(Efforts(ag.Harness), ", ")
+	levels := strings.Join(catalog.Efforts(ag.Harness), ", ")
 	_, def := m.modelChoices(ctx, ag)
 	arg = strings.ToLower(strings.TrimSpace(arg))
 	if arg == "" {
@@ -148,7 +83,7 @@ func (m *Manager) effortCommand(ctx context.Context, ag *store.Agent, arg string
 	if effort == "default" {
 		effort = ""
 	}
-	if !validEffort(ag.Harness, effort) {
+	if !catalog.ValidEffort(ag.Harness, effort) {
 		reply(fmt.Sprintf("%s does not take %q. Levels: %s.", harnessName(ag.Harness), arg, levels))
 		return
 	}
@@ -167,9 +102,9 @@ func parseOnce(ag *store.Agent, suggested []string, arg string) (model, effort, 
 	take := func(word string) bool {
 		w := strings.ToLower(word)
 		switch {
-		case effort == "" && validEffort(ag.Harness, w):
+		case effort == "" && catalog.ValidEffort(ag.Harness, w):
 			effort = w
-		case model == "" && (knownModel(ag.Harness, suggested, w) || knownModel(ag.Harness, suggested, word)):
+		case model == "" && (catalog.KnownModel(ag.Harness, suggested, w) || catalog.KnownModel(ag.Harness, suggested, word)):
 			model = word
 			if ag.Harness == store.HarnessClaude {
 				model = w
@@ -202,4 +137,24 @@ func parseOnce(ag *store.Agent, suggested []string, arg string) (model, effort, 
 		rest = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(rest), w))
 	}
 	return model, effort, rest
+}
+
+// modelChoices lists the models an agent is likely to be told to run, and
+// what it runs when none is set ("" when the harness decides).
+func (m *Manager) modelChoices(ctx context.Context, ag *store.Agent) (suggested []string, def string) {
+	switch ag.Harness {
+	case store.HarnessClaude:
+		return catalog.ClaudeModels, ""
+	case store.HarnessAgy:
+		return catalog.AgyModels, ""
+	}
+	if name, ok := catalog.CustomName(ag.PiProvider); ok {
+		p, err := m.store.Provider(ctx, ag.UserID, name)
+		if err != nil {
+			return nil, ""
+		}
+		own := catalog.OwnProvider(p)
+		return own.Models, own.DefaultModel
+	}
+	return catalog.ModelSuggestions(ag.Harness, ag.PiProvider), catalog.DefaultModelFor(ag.PiProvider)
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/rahimnathwani/hermitator/internal/spool"
 	"github.com/rahimnathwani/hermitator/internal/store"
 	"github.com/rahimnathwani/hermitator/internal/turn"
+	"github.com/rahimnathwani/hermitator/internal/vault"
 )
 
 // Scheduled tasks. The host keeps the timetable, so an agent with tasks
@@ -164,7 +165,7 @@ func (m *Manager) runCheck(ag *store.Agent, t *store.Task, msg im.Message) {
 		if !t.CheckFailing {
 			chat := chatRef{m: m, msg: im.Message{AccountID: t.AccountID, Chat: t.ChatJID}, redact: red}
 			chat.send(fmt.Sprintf("⚠️ The check for scheduled task *%s* failed, so it did not run: %s\n\nIt is tried again at the next time; you will hear once it works. /tasks lists it.",
-				t.Name, red.apply(err.Error())))
+				t.Name, red.Apply(err.Error())))
 			m.store.SetTaskCheckFailing(ctx, t.ID, true)
 		}
 		return
@@ -183,22 +184,22 @@ func (m *Manager) runCheck(ag *store.Agent, t *store.Task, msg im.Message) {
 
 // check runs a task's check command in the agent's sandbox, with the
 // owner's secrets and GitHub token but no model credentials.
-func (m *Manager) check(ctx context.Context, ag *store.Agent, command string) (*turn.CheckResult, redactor, error) {
+func (m *Manager) check(ctx context.Context, ag *store.Agent, command string) (*turn.CheckResult, vault.Redactor, error) {
 	release, err := m.holdAwake(ctx, ag.ID, false)
 	if err != nil {
-		return nil, redactor{}, err
+		return nil, vault.Redactor{}, err
 	}
 	defer release()
 	spec, err := m.Spec(ag)
 	if err != nil {
-		return nil, redactor{}, err
+		return nil, vault.Redactor{}, err
 	}
-	creds := credentials{env: map[string]string{}}
-	m.extraCredentials(ctx, ag, &creds)
-	m.usePlaceholders(ctx, ag, spec, &creds)
-	red := newRedactor(creds.redact)
+	creds := vault.Credentials{Env: map[string]string{}}
+	m.vault.Extra(ctx, ag, &creds)
+	m.vault.UsePlaceholders(ctx, ag, spec.TrustsEgress(), &creds)
+	red := vault.NewRedactor(creds.Redact)
 	env := map[string]string{"TZ": m.location(ctx, ag).String()}
-	for k, v := range creds.env {
+	for k, v := range creds.Env {
 		env[k] = v
 	}
 	stdin, _ := json.Marshal(turn.CheckRequest{Command: command, Env: env})
@@ -496,7 +497,7 @@ func (m *Manager) poll(ctx context.Context, chat chatRef, req turn.HostRequest) 
 			return turn.HostAnswer{Message: "Each option must be at most 100 characters."}
 		}
 	}
-	if err := m.msgr.SendPoll(ctx, chat.msg.AccountID, chat.msg.Chat, chat.redact.apply(q), opts); err != nil {
+	if err := m.msgr.SendPoll(ctx, chat.msg.AccountID, chat.msg.Chat, chat.redact.Apply(q), opts); err != nil {
 		return turn.HostAnswer{Message: "Could not send the poll: " + err.Error()}
 	}
 	return turn.HostAnswer{OK: true, Message: "Sent. The answer arrives as the user's next message, like [Answer to your poll \"" + q + "\": " + opts[0] + "]; end your turn now and wait for it."}

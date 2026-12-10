@@ -12,6 +12,7 @@ import (
 	"github.com/rahimnathwani/hermitator/internal/spool"
 	"github.com/rahimnathwani/hermitator/internal/store"
 	"github.com/rahimnathwani/hermitator/internal/turn"
+	"github.com/rahimnathwani/hermitator/internal/vault"
 )
 
 // Reviewing before sleep. Every few turns with a user message, an agent
@@ -77,20 +78,20 @@ func (m *Manager) review(t *activeTurn, ag *store.Agent, th *store.Thread, syste
 	if err != nil {
 		return
 	}
-	creds, problem := m.credentials(ctx, ag)
+	creds, problem := m.vault.For(ctx, ag)
 	if problem != "" {
 		log.Info("not reviewing before sleep", "reason", problem)
 		return
 	}
-	m.usePlaceholders(ctx, ag, spec, &creds)
+	m.vault.UsePlaceholders(ctx, ag, spec.TrustsEgress(), &creds)
 	loc := m.location(ctx, ag)
 	env := map[string]string{"TZ": loc.String()}
-	for k, v := range creds.env {
+	for k, v := range creds.Env {
 		env[k] = v
 	}
 	req := turn.Request{Harness: ag.Harness, SessionID: th.SessionID, Fork: true, Discard: true,
 		Prompt: fmt.Sprintf(reviewPrompt, memoryFiles[ag.Harness], time.Now().In(loc).Format("2006-01-02")),
-		Model:  cmp.Or(ag.Model, creds.model), Effort: ag.Effort, Provider: ag.PiProvider, SystemPrompt: system, Env: env, Files: creds.files,
+		Model:  cmp.Or(ag.Model, creds.Model), Effort: ag.Effort, Provider: ag.PiProvider, SystemPrompt: system, Env: env, Files: creds.Files,
 		MaxCostUSD: m.allowance(ctx, ag), SessionCostUSD: th.SessionCost}
 	stdin, _ := json.Marshal(req)
 	rec := &store.Turn{ID: t.id, AgentID: ag.ID, Harness: ag.Harness, SessionID: th.SessionID,
@@ -113,21 +114,21 @@ func (m *Manager) review(t *activeTurn, ag *store.Agent, th *store.Thread, syste
 		case turn.EventTool:
 			rec.Tools++
 		case turn.EventFile:
-			m.syncFile(ctx, ag.UserID, ev)
+			m.vault.SyncFile(ctx, ag.UserID, ev)
 		case turn.EventResult, turn.EventError:
 			e := ev
 			result = &e
 		}
 	})
 	client.Remove(t.id)
-	redact := newRedactor(creds.redact)
+	redact := vault.NewRedactor(creds.Redact)
 	switch {
 	case err != nil || result == nil:
 		rec.Status, rec.Output = store.TurnError, "the review did not finish"
 	case result.Type == turn.EventError || result.IsError:
-		rec.Status, rec.Output, rec.CostUSD = store.TurnError, redact.apply(result.Text), reviewCost(ag, th, result)
+		rec.Status, rec.Output, rec.CostUSD = store.TurnError, redact.Apply(result.Text), reviewCost(ag, th, result)
 	default:
-		rec.Status, rec.Output, rec.CostUSD = store.TurnOK, redact.apply(result.Text), reviewCost(ag, th, result)
+		rec.Status, rec.Output, rec.CostUSD = store.TurnOK, redact.Apply(result.Text), reviewCost(ag, th, result)
 	}
 	if t.wasAborted() {
 		rec.Status = store.TurnAborted

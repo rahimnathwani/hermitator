@@ -103,7 +103,7 @@ func TestClaudeLoginFromThePanel(t *testing.T) {
 	if err := e.m.LoginCode(ctx, e.user.ID, ev.Login, " good#abc "); err != nil {
 		t.Fatal(err)
 	}
-	if got := e.m.Secret(ctx, e.user.ID, store.SecretClaudeToken); got != "sk-ant-oat01-abcdefghijklmnopqrstuvwxyz0123456789" {
+	if got := e.m.vault.Secret(ctx, e.user.ID, store.SecretClaudeToken); got != "sk-ant-oat01-abcdefghijklmnopqrstuvwxyz0123456789" {
 		t.Fatalf("stored token = %q", got)
 	}
 	if e.st.NoticeSent(ctx, e.user.ID, ClaudeExpiryNotice+"-30d") {
@@ -132,7 +132,7 @@ func TestClaudeExpiryWarnings(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
 	e.st.AddOwnerNumber(ctx, e.user.ID, "447700900123")
-	e.m.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "sk-ant-oat01-x")
+	e.m.vault.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "sk-ant-oat01-x")
 	saved := time.Now()
 	chat := "447700900123@s.whatsapp.net"
 

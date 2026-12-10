@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/rahimnathwani/hermitator/internal/egress"
+	"github.com/rahimnathwani/hermitator/internal/vault"
 
 	"github.com/rahimnathwani/hermitator/internal/config"
 	"github.com/rahimnathwani/hermitator/internal/gateway"
@@ -130,20 +131,20 @@ func serve() error {
 		log.Warn("no base images found; build one with deploy/build-image.sh", "dir", cfg.ImagesDir())
 	}
 
+	vlt := vault.New(st, box, egressKey, cfg.PublicURL, log)
 	mgr := orchestrator.New(orchestrator.Config{
 		AgentsDir:       cfg.AgentsDir(),
 		Images:          images,
 		Tools:           tools,
 		Subnet:          cfg.Subnet,
 		PublicURL:       cfg.PublicURL,
-		EgressKey:       egressKey,
 		PreviewDomain:   cfg.Preview,
 		PreviewKey:      derive(key, "preview links"),
 		PreviewLoopback: cfg.Runtime == "unsafe-local",
 		StateDir:        cfg.DataDir,
 		AgentDiskLimit:  cfg.AgentDisk,
 		DiskReserve:     cfg.DiskReserve,
-	}, st, box, rt, log)
+	}, st, vlt, rt, log)
 	if egressKey != nil {
 		gateway := netip.PrefixFrom(cfg.Subnet.Masked().Addr().Next(), 0).Addr()
 		l, err := net.Listen("tcp", netip.AddrPortFrom(gateway, egressPort).String())
@@ -151,7 +152,7 @@ func serve() error {
 			return fmt.Errorf("egress proxy: %w", err)
 		}
 		defer l.Close()
-		proxy := &egress.Proxy{CA: ca, Resolve: mgr.EgressSecrets, Log: log}
+		proxy := &egress.Proxy{CA: ca, Resolve: vlt.EgressSecrets, Log: log}
 		go proxy.ServeTransparent(ctx, l)
 	}
 	whisper := &media.Whisper{Binary: cfg.Whisper, Model: cfg.Model}
@@ -231,7 +232,7 @@ func serve() error {
 		return err
 	}
 
-	srv := &web.Server{Store: st, Agents: mgr, Gateway: gw, Images: images, Log: log, PublicURL: cfg.PublicURL, PreviewDomain: cfg.Preview, Version: version}
+	srv := &web.Server{Store: st, Agents: mgr, Vault: vlt, Gateway: gw, Images: images, Log: log, PublicURL: cfg.PublicURL, PreviewDomain: cfg.Preview, Version: version}
 	handler, err := srv.Handler()
 	if err != nil {
 		return err

@@ -11,6 +11,7 @@ import (
 	"github.com/rahimnathwani/hermitator/internal/spool"
 	"github.com/rahimnathwani/hermitator/internal/store"
 	"github.com/rahimnathwani/hermitator/internal/turn"
+	"github.com/rahimnathwani/hermitator/internal/vault"
 )
 
 // Compacting before sleep. Harnesses resume a conversation by sending its
@@ -129,19 +130,19 @@ func (m *Manager) compact(t *activeTurn, ag *store.Agent, th *store.Thread) *sto
 		rec.Output = err.Error()
 		return rec
 	}
-	creds, problem := m.credentials(ctx, ag)
+	creds, problem := m.vault.For(ctx, ag)
 	if problem != "" {
 		log.Info("not compacting", "reason", problem)
 		rec.Output = problem
 		return rec
 	}
-	m.usePlaceholders(ctx, ag, spec, &creds)
+	m.vault.UsePlaceholders(ctx, ag, spec.TrustsEgress(), &creds)
 	env := map[string]string{"TZ": m.location(ctx, ag).String()}
-	for k, v := range creds.env {
+	for k, v := range creds.Env {
 		env[k] = v
 	}
 	req := turn.Request{Harness: ag.Harness, SessionID: th.SessionID, Compact: true, Prompt: compactInstructions(time.Now().In(m.location(ctx, ag))),
-		Model: cmp.Or(ag.Model, creds.model), Provider: ag.PiProvider, Env: env, Files: creds.files}
+		Model: cmp.Or(ag.Model, creds.Model), Provider: ag.PiProvider, Env: env, Files: creds.Files}
 	stdin, _ := json.Marshal(req)
 	m.store.CreateTurn(ctx, rec)
 	client := spec.Spool()
@@ -159,19 +160,19 @@ func (m *Manager) compact(t *activeTurn, ag *store.Agent, th *store.Thread) *sto
 		}
 		switch ev.Type {
 		case turn.EventFile:
-			m.syncFile(ctx, ag.UserID, ev)
+			m.vault.SyncFile(ctx, ag.UserID, ev)
 		case turn.EventResult, turn.EventError:
 			e := ev
 			result = &e
 		}
 	})
 	client.Remove(t.id)
-	redact := newRedactor(creds.redact)
+	redact := vault.NewRedactor(creds.Redact)
 	switch {
 	case err != nil || result == nil:
 		rec.Status, rec.Output = store.TurnError, "the compaction did not finish"
 	case result.Type == turn.EventError:
-		rec.Status, rec.Output, rec.CostUSD = store.TurnError, redact.apply(result.Text), result.CostUSD
+		rec.Status, rec.Output, rec.CostUSD = store.TurnError, redact.Apply(result.Text), result.CostUSD
 	default:
 		sid := result.SessionID
 		if sid == "" {

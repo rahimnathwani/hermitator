@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rahimnathwani/hermitator/internal/catalog"
 	"github.com/rahimnathwani/hermitator/internal/orchestrator"
 	"github.com/rahimnathwani/hermitator/internal/store"
 )
@@ -65,12 +66,12 @@ func (s *Server) settingsPage(w http.ResponseWriter, r *http.Request, v *viewer)
 		"Agy":         times[store.SecretAgyToken],
 		"DeepSeek":    times[store.SecretDeepSeekKey],
 		"OpenRouter":  times[store.SecretOpenRouterKey],
-		"Codex":       s.Agents.HasPiProvider(ctx, v.User.ID, orchestrator.ProviderCodex),
+		"Codex":       s.Vault.HasPiProvider(ctx, v.User.ID, catalog.ProviderCodex),
 		"CodexSince":  times[store.SecretPiAuth],
 		"HasAgents":   len(agents) > 0,
 		"Providers":   s.providerViews(ctx, v.User.ID, times),
 		"Edit":        editProvider,
-		"APIs":        orchestrator.ProviderAPIs,
+		"APIs":        catalog.ProviderAPIs,
 	})
 }
 
@@ -97,11 +98,11 @@ func (s *Server) saveSecret(w http.ResponseWriter, r *http.Request, v *viewer) {
 		s.back(w, r, "/settings", "Claude tokens from `claude setup-token` start with sk-ant-.")
 		return
 	}
-	if err := s.Agents.PutSecret(r.Context(), v.User.ID, name, value); err != nil {
+	if err := s.Vault.PutSecret(r.Context(), v.User.ID, name, value); err != nil {
 		s.back(w, r, "/settings", "Could not save: "+err.Error())
 		return
 	}
-	s.Agents.ForgetSecrets(v.User.ID)
+	s.Vault.ForgetSecrets(v.User.ID)
 	if name == store.SecretClaudeToken {
 		s.Store.ClearNotice(r.Context(), v.User.ID, orchestrator.ClaudeExpiryNotice)
 	}
@@ -227,7 +228,7 @@ func (s *Server) agyCode(w http.ResponseWriter, r *http.Request, v *viewer) {
 }
 
 func (s *Server) codexDisconnect(w http.ResponseWriter, r *http.Request, v *viewer) {
-	if err := s.Agents.DisconnectPiProvider(r.Context(), v.User.ID, orchestrator.ProviderCodex); err != nil {
+	if err := s.Vault.DisconnectPiProvider(r.Context(), v.User.ID, catalog.ProviderCodex); err != nil {
 		s.back(w, r, "/settings", "Could not disconnect: "+err.Error())
 		return
 	}

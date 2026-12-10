@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/rahimnathwani/hermitator/internal/orchestrator"
+	"github.com/rahimnathwani/hermitator/internal/catalog"
 	"github.com/rahimnathwani/hermitator/internal/store"
 )
 
@@ -25,14 +25,14 @@ func (s *Server) providerViews(ctx context.Context, userID string, times map[str
 	own, _ := s.Store.Providers(ctx, userID)
 	var out []providerView
 	for _, p := range own {
-		out = append(out, providerView{Provider: p, ID: orchestrator.CustomProvider(p.Name), APIName: apiName(p.API),
+		out = append(out, providerView{Provider: p, ID: catalog.CustomProvider(p.Name), APIName: apiName(p.API),
 			KeySaved: times[store.SecretProviderPrefix+p.Name]})
 	}
 	return out
 }
 
 func apiName(id string) string {
-	for _, a := range orchestrator.ProviderAPIs {
+	for _, a := range catalog.ProviderAPIs {
 		if a.ID == id {
 			return a.Name
 		}
@@ -62,7 +62,7 @@ func (s *Server) saveProvider(w http.ResponseWriter, r *http.Request, v *viewer)
 	}
 	_, err := s.Store.Provider(r.Context(), v.User.ID, strings.ToLower(p.Name))
 	isNew := err != nil
-	if err := s.Agents.SaveProvider(r.Context(), p, formValue(r, "key")); err != nil {
+	if err := s.Vault.SaveProvider(r.Context(), p, formValue(r, "key")); err != nil {
 		s.back(w, r, "/settings", "Could not save the provider: "+err.Error()+".")
 		return
 	}
@@ -78,7 +78,7 @@ func (s *Server) saveProvider(w http.ResponseWriter, r *http.Request, v *viewer)
 
 func (s *Server) deleteProvider(w http.ResponseWriter, r *http.Request, v *viewer) {
 	name := formValue(r, "name")
-	if err := s.Agents.DeleteProvider(r.Context(), v.User.ID, name); err != nil {
+	if err := s.Vault.DeleteProvider(r.Context(), v.User.ID, name); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			s.back(w, r, "/settings", "No such provider.")
 			return

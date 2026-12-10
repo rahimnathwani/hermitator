@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/rahimnathwani/hermitator/internal/catalog"
 	"github.com/rahimnathwani/hermitator/internal/store"
 	"github.com/rahimnathwani/hermitator/internal/turn"
 )
@@ -21,16 +22,16 @@ func TestAgyCredentials(t *testing.T) {
 	ctx := context.Background()
 	ag := &store.Agent{Name: "gem", Harness: store.HarnessAgy, UserID: e.user.ID}
 
-	if _, problem := e.m.credentials(ctx, ag); !strings.Contains(problem, "no Google account is signed in") || !strings.Contains(problem, "#antigravity") {
+	if _, problem := e.m.vault.For(ctx, ag); !strings.Contains(problem, "no Google account is signed in") || !strings.Contains(problem, "#antigravity") {
 		t.Fatalf("problem without a token = %q", problem)
 	}
-	e.m.PutSecret(ctx, e.user.ID, store.SecretAgyToken, agyToken)
-	c, problem := e.m.credentials(ctx, ag)
-	if problem != "" || len(c.files) != 1 || c.files[0].Path != turn.AgyTokenPath || !c.files[0].Sync || c.files[0].Content != agyToken {
-		t.Fatalf("credentials = %+v, %q", c.files, problem)
+	e.m.vault.PutSecret(ctx, e.user.ID, store.SecretAgyToken, agyToken)
+	c, problem := e.m.vault.For(ctx, ag)
+	if problem != "" || len(c.Files) != 1 || c.Files[0].Path != turn.AgyTokenPath || !c.Files[0].Sync || c.Files[0].Content != agyToken {
+		t.Fatalf("credentials = %+v, %q", c.Files, problem)
 	}
 	var redacted bool
-	for _, r := range c.redact {
+	for _, r := range c.Redact {
 		redacted = redacted || r == "1//refresh-token-for-the-test"
 	}
 	if !redacted {
@@ -38,8 +39,8 @@ func TestAgyCredentials(t *testing.T) {
 	}
 
 	refreshed := strings.Replace(agyToken, "access-token-for-the-test", "a-fresh-access-token", 1)
-	e.m.syncFile(ctx, e.user.ID, turn.Event{Type: turn.EventFile, Path: turn.AgyTokenPath, Content: refreshed})
-	if got := e.m.Secret(ctx, e.user.ID, store.SecretAgyToken); got != refreshed {
+	e.m.vault.SyncFile(ctx, e.user.ID, turn.Event{Type: turn.EventFile, Path: turn.AgyTokenPath, Content: refreshed})
+	if got := e.m.vault.Secret(ctx, e.user.ID, store.SecretAgyToken); got != refreshed {
 		t.Fatalf("stored after a refresh = %q", got)
 	}
 }
@@ -47,10 +48,9 @@ func TestAgyCredentials(t *testing.T) {
 // With credentials kept out of the sandbox, an Antigravity agent says it
 // cannot run rather than being handed the real token.
 func TestAgyRefusesPlaceholders(t *testing.T) {
-	e := setup(t)
+	e := setup(t, egressKey("egress test key"))
 	ctx := context.Background()
-	e.m.cfg.EgressKey = []byte("egress test key")
-	e.m.PutSecret(ctx, e.user.ID, store.SecretAgyToken, agyToken)
+	e.m.vault.PutSecret(ctx, e.user.ID, store.SecretAgyToken, agyToken)
 	ag, _ := e.st.Agent(ctx, e.agent.ID)
 	ag.Harness = store.HarnessAgy
 	e.st.UpdateAgentSettings(ctx, ag)
@@ -70,10 +70,10 @@ func TestAgyRefusesPlaceholders(t *testing.T) {
 }
 
 func TestAgyModelsAndEfforts(t *testing.T) {
-	if got := Efforts(store.HarnessAgy); strings.Join(got, ",") != "low,medium,high,xhigh" {
+	if got := catalog.Efforts(store.HarnessAgy); strings.Join(got, ",") != "low,medium,high,xhigh" {
 		t.Fatalf("efforts = %v", got)
 	}
-	if !validEffort(store.HarnessAgy, "xhigh") || validEffort(store.HarnessAgy, "max") {
+	if !catalog.ValidEffort(store.HarnessAgy, "xhigh") || catalog.ValidEffort(store.HarnessAgy, "max") {
 		t.Fatal("agy's thinking levels are low to xhigh")
 	}
 	if got := harnessName(store.HarnessAgy); got != "Antigravity" {
