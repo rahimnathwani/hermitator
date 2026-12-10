@@ -334,56 +334,13 @@ func (m *Manager) command(ctx context.Context, acct *store.Account, agentID stri
 	case "restart":
 		m.restartCommand(ctx, acct, ag, cmd.Arg, reply)
 	case "unlink":
-		if route == nil {
-			reply("This chat is not linked; it reaches *" + ag.Name + "* as the account's fallback agent. Change that in hermitator.")
-			return
-		}
-		m.store.DeleteRoute(ctx, acct.ID, msg.Chat)
-		m.store.Audit(ctx, acct.UserID, acct.UserID, "route.unlink", fmt.Sprintf("agent=%s chat=%s", ag.ID, msg.Chat))
-		reply("Unlinked this chat from *" + ag.Name + "*.")
+		m.unlinkCommand(ctx, acct, ag, route, msg, reply)
 	case "sleep":
-		// Asking it to sleep overrides /awake.
-		m.setAwake(m.actor(agentID), nil)
-		state, err := m.Sleep(ctx, agentID)
-		switch {
-		case errors.Is(err, ErrBusy):
-			reply("*" + ag.Name + "* is busy. Send /stop all first, or wait for it to finish.")
-		case err != nil:
-			reply("⚠️ Could not suspend: " + err.Error())
-		case state == sandbox.Checkpointed:
-			reply("😴 *" + ag.Name + "* is checkpointed to disk with its background processes. It uses no memory until the next message.")
-		default:
-			reply("😴 *" + ag.Name + "* is stopped. It uses no memory until the next message.")
-		}
+		m.sleepCommand(ctx, ag, reply)
 	case "stop":
-		if strings.EqualFold(cmd.Arg, "all") {
-			aborted, n := m.StopAll(agentID)
-			switch {
-			case aborted:
-				reply("⏹ Stopped what was running and withdrew " + count(n, "waiting message") + ".")
-			case n > 0:
-				reply("⏹ Nothing was running; withdrew " + count(n, "waiting message") + ".")
-			default:
-				reply("Nothing is running or waiting.")
-			}
-			return false
-		}
-		// Only this chat's: a turn in another chat is someone else's
-		// conversation, which /stop all ends too.
-		switch aborted, others := m.AbortIn(threadOf(msg, agentID)); {
-		case aborted:
-			reply("⏹ Stopping the current turn.")
-		case others > 0:
-			reply("Nothing is running in this chat. *" + ag.Name + "* is working in " + count(others, "other chat") + "; /stop all stops that too.")
-		default:
-			reply("Nothing is running.")
-		}
+		m.stopCommand(ag, msg, cmd.Arg, reply)
 	case "new":
-		if err := m.NewSession(ctx, threadOf(msg, agentID)); err != nil {
-			reply("*" + ag.Name + "* is busy. Send /stop first, or wait for it to finish.")
-			return
-		}
-		reply("🧹 The next message starts a fresh conversation. Files in the sandbox are untouched, and /sessions can bring this one back.")
+		m.newCommand(ctx, ag, msg, reply)
 	case "status":
 		reply(m.statusText(ctx, ag, threadOf(msg, agentID)))
 	case "compact":
@@ -395,49 +352,9 @@ func (m *Manager) command(ctx context.Context, acct *store.Account, agentID stri
 	case "effort":
 		m.effortCommand(ctx, ag, cmd.Arg, reply)
 	case "once":
-		suggested, _ := m.modelChoices(ctx, ag)
-		model, effort, text := parseOnce(ag, suggested, cmd.Arg)
-		if text == "" {
-			reply("Usage: /once [MODEL] [EFFORT]: MESSAGE, for example /once opus max: review this design")
-			return
-		}
-		once := msg
-		once.Text, once.Model, once.Effort = text, model, effort
-		if msg.QuotedText != "" {
-			once.Text = im.QuoteText(msg.QuotedText, text)
-		}
-		// Asking explicitly wakes the agent whatever the chat's settings.
-		m.actor(agentID).do(func(a *actor) { a.enqueue(once) })
-		return true
+		return m.onceCommand(ctx, ag, msg, cmd.Arg, reply)
 	case "switch":
-		target := strings.ToLower(cmd.Arg)
-		if target != store.HarnessClaude && target != store.HarnessPi && target != store.HarnessAgy {
-			reply("Usage: /switch claude, /switch pi or /switch agy")
-			return
-		}
-		if target == ag.Harness {
-			reply("*" + ag.Name + "* already uses " + harnessName(target) + ".")
-			return
-		}
-		err := m.actor(agentID).call(func(a *actor) error {
-			if a.busy() {
-				return ErrBusy
-			}
-			prev := *ag
-			ag.Harness = target
-			fitHarness(&prev, ag)
-			if err := m.store.UpdateAgentSettings(ctx, ag); err != nil {
-				return err
-			}
-			a.forgetThreads()
-			return m.store.ClearThreads(ctx, ag.ID)
-		})
-		if err != nil {
-			reply("Could not switch: " + err.Error())
-			return
-		}
-		m.store.Audit(ctx, acct.UserID, acct.UserID, "agent.switch", fmt.Sprintf("agent=%s harness=%s", ag.ID, target))
-		reply("🔀 *" + ag.Name + "* now uses " + harnessName(target) + ", starting a fresh conversation in the same workspace.")
+		m.switchCommand(ctx, acct, ag, cmd.Arg, reply)
 	}
 	return false
 }
@@ -537,4 +454,117 @@ func dirSize(dir string) (int64, error) {
 		return nil
 	})
 	return total, err
+}
+
+// unlinkCommand handles /unlink.
+func (m *Manager) unlinkCommand(ctx context.Context, acct *store.Account, ag *store.Agent, route *store.Route, msg im.Message, reply func(string)) {
+	if route == nil {
+		reply("This chat is not linked; it reaches *" + ag.Name + "* as the account's fallback agent. Change that in hermitator.")
+		return
+	}
+	m.store.DeleteRoute(ctx, acct.ID, msg.Chat)
+	m.store.Audit(ctx, acct.UserID, acct.UserID, "route.unlink", fmt.Sprintf("agent=%s chat=%s", ag.ID, msg.Chat))
+	reply("Unlinked this chat from *" + ag.Name + "*.")
+}
+
+// sleepCommand handles /sleep.
+func (m *Manager) sleepCommand(ctx context.Context, ag *store.Agent, reply func(string)) { // Asking it to sleep overrides /awake.
+	m.setAwake(m.actor(ag.ID), nil)
+	state, err := m.Sleep(ctx, ag.ID)
+	switch {
+	case errors.Is(err, ErrBusy):
+		reply("*" + ag.Name + "* is busy. Send /stop all first, or wait for it to finish.")
+	case err != nil:
+		reply("⚠️ Could not suspend: " + err.Error())
+	case state == sandbox.Checkpointed:
+		reply("😴 *" + ag.Name + "* is checkpointed to disk with its background processes. It uses no memory until the next message.")
+	default:
+		reply("😴 *" + ag.Name + "* is stopped. It uses no memory until the next message.")
+	}
+}
+
+// stopCommand handles /stop and /stop all.
+func (m *Manager) stopCommand(ag *store.Agent, msg im.Message, arg string, reply func(string)) {
+	if strings.EqualFold(arg, "all") {
+		aborted, n := m.StopAll(ag.ID)
+		switch {
+		case aborted:
+			reply("⏹ Stopped what was running and withdrew " + count(n, "waiting message") + ".")
+		case n > 0:
+			reply("⏹ Nothing was running; withdrew " + count(n, "waiting message") + ".")
+		default:
+			reply("Nothing is running or waiting.")
+		}
+		return
+	}
+	// Only this chat's: a turn in another chat is someone else's
+	// conversation, which /stop all ends too.
+	switch aborted, others := m.AbortIn(threadOf(msg, ag.ID)); {
+	case aborted:
+		reply("⏹ Stopping the current turn.")
+	case others > 0:
+		reply("Nothing is running in this chat. *" + ag.Name + "* is working in " + count(others, "other chat") + "; /stop all stops that too.")
+	default:
+		reply("Nothing is running.")
+	}
+}
+
+// newCommand handles /new.
+func (m *Manager) newCommand(ctx context.Context, ag *store.Agent, msg im.Message, reply func(string)) {
+	if err := m.NewSession(ctx, threadOf(msg, ag.ID)); err != nil {
+		reply("*" + ag.Name + "* is busy. Send /stop first, or wait for it to finish.")
+		return
+	}
+	reply("🧹 The next message starts a fresh conversation. Files in the sandbox are untouched, and /sessions can bring this one back.")
+}
+
+// onceCommand handles /once, which runs one message with another model
+// or effort; it reports whether the message was queued.
+func (m *Manager) onceCommand(ctx context.Context, ag *store.Agent, msg im.Message, arg string, reply func(string)) (queued bool) {
+	suggested, _ := m.modelChoices(ctx, ag)
+	model, effort, text := parseOnce(ag, suggested, arg)
+	if text == "" {
+		reply("Usage: /once [MODEL] [EFFORT]: MESSAGE, for example /once opus max: review this design")
+		return
+	}
+	once := msg
+	once.Text, once.Model, once.Effort = text, model, effort
+	if msg.QuotedText != "" {
+		once.Text = im.QuoteText(msg.QuotedText, text)
+	}
+	// Asking explicitly wakes the agent whatever the chat's settings.
+	m.actor(ag.ID).do(func(a *actor) { a.enqueue(once) })
+	return true
+}
+
+// switchCommand handles /switch, which moves an agent to another harness.
+func (m *Manager) switchCommand(ctx context.Context, acct *store.Account, ag *store.Agent, arg string, reply func(string)) {
+	target := strings.ToLower(arg)
+	if target != store.HarnessClaude && target != store.HarnessPi && target != store.HarnessAgy {
+		reply("Usage: /switch claude, /switch pi or /switch agy")
+		return
+	}
+	if target == ag.Harness {
+		reply("*" + ag.Name + "* already uses " + harnessName(target) + ".")
+		return
+	}
+	err := m.actor(ag.ID).call(func(a *actor) error {
+		if a.busy() {
+			return ErrBusy
+		}
+		prev := *ag
+		ag.Harness = target
+		fitHarness(&prev, ag)
+		if err := m.store.UpdateAgentSettings(ctx, ag); err != nil {
+			return err
+		}
+		a.forgetThreads()
+		return m.store.ClearThreads(ctx, ag.ID)
+	})
+	if err != nil {
+		reply("Could not switch: " + err.Error())
+		return
+	}
+	m.store.Audit(ctx, acct.UserID, acct.UserID, "agent.switch", fmt.Sprintf("agent=%s harness=%s", ag.ID, target))
+	reply("🔀 *" + ag.Name + "* now uses " + harnessName(target) + ", starting a fresh conversation in the same workspace.")
 }

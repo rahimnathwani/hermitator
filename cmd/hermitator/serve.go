@@ -51,15 +51,7 @@ func serve() error {
 	}
 	log := logger(cfg.LogLevel)
 	slog.SetDefault(log)
-
-	if cfg.MasterKey == "" {
-		return errors.New("HERMITATOR_MASTER_KEY is not set; generate one with `hermitator keygen`")
-	}
-	key, err := secrets.ParseKey(cfg.MasterKey)
-	if err != nil {
-		return err
-	}
-	box, err := secrets.New(key)
+	key, box, err := masterKey(cfg)
 	if err != nil {
 		return err
 	}
@@ -78,53 +70,18 @@ func serve() error {
 	}
 	defer st.Close()
 
-	// The egress CA goes into the tools bundle, so sandboxes booted from
-	// now on trust the egress proxy. It is created once and kept.
-	ca, err := egress.LoadCA(cfg.DataDir)
-	if err != nil {
-		return fmt.Errorf("egress CA: %w", err)
-	}
-	toolFiles, err := withTrust(guestfiles.FS, ca.PEM)
+	ca, tools, err := installTools(cfg)
 	if err != nil {
 		return err
 	}
-	tools, err := sandbox.InstallTools(cfg.ToolsDir(), cfg.Guest, toolFiles)
+	rt, err := newRuntime(ctx, cfg, st, log)
 	if err != nil {
-		return fmt.Errorf("install guest tools from %s: %w", cfg.Guest, err)
+		return err
 	}
+	// Only gVisor sandboxes are on a network the proxy can sit in.
 	var egressKey []byte
-
-	var rt sandbox.Runtime
-	switch cfg.Runtime {
-	case "runsc":
-		network := &sandbox.Network{Bridge: cfg.Bridge, Subnet: cfg.Subnet, EgressPort: egressPort}
-		peers, err := knownPeers(ctx, st)
-		if err != nil {
-			return err
-		}
-		if err := network.Setup(ctx, peers...); err != nil {
-			return fmt.Errorf("network: %w", err)
-		}
+	if cfg.Runtime == "runsc" {
 		egressKey = derive(key, "egress placeholders")
-		if total, err := sandbox.MemTotal(); err != nil {
-			log.Warn("agents' shared limits not set", "err", err)
-		} else if limit, err := sandbox.LimitAll("/sys/fs/cgroup", total); err != nil {
-			log.Warn("agents' shared limits not set", "err", err)
-		} else {
-			log.Info("all agents together", "memory_max_gib", limit>>30, "cpu_weight", "half of the host's")
-		}
-		runsc := &sandbox.Runsc{Binary: cfg.Runsc, Root: cfg.RunscRoot, Platform: cfg.Platform, Network: network, Log: log}
-		if err := runsc.Check(ctx); err != nil {
-			return err
-		}
-		if err := os.MkdirAll(cfg.RunscRoot, 0o700); err != nil {
-			return err
-		}
-		rt = runsc
-	case "unsafe-local":
-		log.Warn("HERMITATOR_RUNTIME=unsafe-local: agents run directly on this machine with no isolation")
-		ensureLocalImage(cfg.ImagesDir())
-		rt = &sandbox.Local{Log: log}
 	}
 
 	images := &sandbox.Images{Dir: cfg.ImagesDir()}
@@ -147,15 +104,132 @@ func serve() error {
 		DiskReserve:     cfg.DiskReserve,
 	}, st, vlt, rt, log)
 	if egressKey != nil {
-		gateway := netip.PrefixFrom(cfg.Subnet.Masked().Addr().Next(), 0).Addr()
-		l, err := net.Listen("tcp", netip.AddrPortFrom(gateway, egressPort).String())
+		closeProxy, err := serveEgress(ctx, cfg, ca, vlt.EgressSecrets, log)
 		if err != nil {
-			return fmt.Errorf("egress proxy: %w", err)
+			return err
 		}
-		defer l.Close()
-		proxy := &egress.Proxy{CA: ca, Resolve: vlt.EgressSecrets, Log: log}
-		go proxy.ServeTransparent(ctx, l)
+		defer closeProxy()
 	}
+	addVoice(mgr, cfg, log)
+
+	gw, err := gateway.Open(ctx, cfg.WhatsAppDB(), st, log)
+	if err != nil {
+		return err
+	}
+	gw.SetHandler(mgr.HandleMessage)
+	mgr.SetMessenger(gw)
+
+	updater := startUpdater(ctx, cfg, images, st, mgr.NotifyOperators, log)
+	// /host restart ends the process with an error, so systemd's
+	// Restart=on-failure starts it again.
+	restart := make(chan struct{})
+	var restartOnce sync.Once
+	mgr.SetHost(hostOps(cfg, st, gw, updater, func() { restartOnce.Do(func() { close(restart) }) }))
+
+	if err := mgr.Start(ctx); err != nil {
+		return err
+	}
+	logins := login.New(ctx, login.Config{Vault: vlt, Store: st, Lender: mgr, Notify: mgr.NotifyUser, PublicURL: cfg.PublicURL, Log: log})
+	go logins.WatchExpiry()
+	if err := gw.Start(ctx); err != nil {
+		return err
+	}
+	go pruneSessions(ctx, st)
+
+	srv := &web.Server{Store: st, Agents: mgr, Vault: vlt, Logins: logins, Gateway: gw, Images: images, Log: log, PublicURL: cfg.PublicURL, PreviewDomain: cfg.Preview, Version: version}
+	err = listen(ctx, cfg, srv, restart, stop, log)
+	gw.Close()
+	return err
+}
+
+// installTools installs the guest tools bundle new boots mount, with the
+// egress proxy's CA in it, so sandboxes booted from now on trust the
+// proxy. The CA is created once and kept.
+func installTools(cfg *config.Config) (*egress.CA, string, error) {
+	ca, err := egress.LoadCA(cfg.DataDir)
+	if err != nil {
+		return nil, "", fmt.Errorf("egress CA: %w", err)
+	}
+	toolFiles, err := withTrust(guestfiles.FS, ca.PEM)
+	if err != nil {
+		return nil, "", err
+	}
+	tools, err := sandbox.InstallTools(cfg.ToolsDir(), cfg.Guest, toolFiles)
+	if err != nil {
+		return nil, "", fmt.Errorf("install guest tools from %s: %w", cfg.Guest, err)
+	}
+	return ca, tools, nil
+}
+
+// masterKey reads the master key, which derives every other key, and the
+// box it opens users' secrets with.
+func masterKey(cfg *config.Config) ([]byte, *secrets.Box, error) {
+	if cfg.MasterKey == "" {
+		return nil, nil, errors.New("HERMITATOR_MASTER_KEY is not set; generate one with `hermitator keygen`")
+	}
+	key, err := secrets.ParseKey(cfg.MasterKey)
+	if err != nil {
+		return nil, nil, err
+	}
+	box, err := secrets.New(key)
+	if err != nil {
+		return nil, nil, err
+	}
+	return key, box, nil
+}
+
+// newRuntime sets up the sandbox runtime cfg names: gVisor with its
+// network and shared limits, or the unsandboxed one for development.
+func newRuntime(ctx context.Context, cfg *config.Config, st *store.Store, log *slog.Logger) (sandbox.Runtime, error) {
+	switch cfg.Runtime {
+	case "runsc":
+		network := &sandbox.Network{Bridge: cfg.Bridge, Subnet: cfg.Subnet, EgressPort: egressPort}
+		peers, err := knownPeers(ctx, st)
+		if err != nil {
+			return nil, err
+		}
+		if err := network.Setup(ctx, peers...); err != nil {
+			return nil, fmt.Errorf("network: %w", err)
+		}
+		if total, err := sandbox.MemTotal(); err != nil {
+			log.Warn("agents' shared limits not set", "err", err)
+		} else if limit, err := sandbox.LimitAll("/sys/fs/cgroup", total); err != nil {
+			log.Warn("agents' shared limits not set", "err", err)
+		} else {
+			log.Info("all agents together", "memory_max_gib", limit>>30, "cpu_weight", "half of the host's")
+		}
+		runsc := &sandbox.Runsc{Binary: cfg.Runsc, Root: cfg.RunscRoot, Platform: cfg.Platform, Network: network, Log: log}
+		if err := runsc.Check(ctx); err != nil {
+			return nil, err
+		}
+		if err := os.MkdirAll(cfg.RunscRoot, 0o700); err != nil {
+			return nil, err
+		}
+		return runsc, nil
+	case "unsafe-local":
+		log.Warn("HERMITATOR_RUNTIME=unsafe-local: agents run directly on this machine with no isolation")
+		ensureLocalImage(cfg.ImagesDir())
+		return &sandbox.Local{Log: log}, nil
+	}
+	return nil, fmt.Errorf("unknown runtime %q", cfg.Runtime)
+}
+
+// serveEgress runs the egress proxy on the bridge's gateway address,
+// where agents' HTTPS is sent; close stops it listening.
+func serveEgress(ctx context.Context, cfg *config.Config, ca *egress.CA, resolve func(context.Context, netip.Addr) ([]egress.Secret, bool), log *slog.Logger) (close func() error, err error) {
+	gateway := netip.PrefixFrom(cfg.Subnet.Masked().Addr().Next(), 0).Addr()
+	l, err := net.Listen("tcp", netip.AddrPortFrom(gateway, egressPort).String())
+	if err != nil {
+		return nil, fmt.Errorf("egress proxy: %w", err)
+	}
+	proxy := &egress.Proxy{CA: ca, Resolve: resolve, Log: log}
+	go proxy.ServeTransparent(ctx, l)
+	return l.Close, nil
+}
+
+// addVoice gives the manager speech to text and text to speech, where
+// their programs and models are installed.
+func addVoice(mgr *orchestrator.Manager, cfg *config.Config, log *slog.Logger) {
 	whisper := &media.Whisper{Binary: cfg.Whisper, Model: cfg.Model}
 	if whisper.Available() {
 		mgr.SetTranscriber(whisper)
@@ -168,52 +242,50 @@ func serve() error {
 	} else {
 		log.Info("agents cannot answer in voice (piper or voice not found)", "voice", cfg.Voice)
 	}
+}
 
-	gw, err := gateway.Open(ctx, cfg.WhatsAppDB(), st, log)
-	if err != nil {
-		return err
+// startUpdater starts looking for new agent images, when cfg asks for
+// it and the host can build them. It returns nil when updates are off.
+func startUpdater(ctx context.Context, cfg *config.Config, images *sandbox.Images, st *store.Store, notify func(context.Context, string), log *slog.Logger) *imageupdate.Updater {
+	if !cfg.ImageUpdates {
+		return nil
 	}
-	gw.SetHandler(mgr.HandleMessage)
-	mgr.SetMessenger(gw)
-
-	var updater *imageupdate.Updater
-	if cfg.ImageUpdates {
-		updater = &imageupdate.Updater{
-			Images:  images,
-			Source:  cfg.Source,
-			DataDir: cfg.DataDir,
-			Binary:  self(),
-			Keep:    1,
-			Log:     log,
-			Notify:  mgr.NotifyOperators,
-			InUse: func(ctx context.Context) (map[string]bool, error) {
-				agents, err := st.Agents(ctx, "")
-				if err != nil {
-					return nil, err
-				}
-				used := map[string]bool{}
-				for _, a := range agents {
-					used[a.Image] = true
-				}
-				return used, nil
-			},
-		}
-		if err := updater.Available(); err != nil {
-			log.Info("agent image updates off", "why", err)
-		} else {
-			go updater.Loop(ctx)
-		}
+	updater := &imageupdate.Updater{
+		Images:  images,
+		Source:  cfg.Source,
+		DataDir: cfg.DataDir,
+		Binary:  self(),
+		Keep:    1,
+		Log:     log,
+		Notify:  notify,
+		InUse: func(ctx context.Context) (map[string]bool, error) {
+			agents, err := st.Agents(ctx, "")
+			if err != nil {
+				return nil, err
+			}
+			used := map[string]bool{}
+			for _, a := range agents {
+				used[a.Image] = true
+			}
+			return used, nil
+		},
 	}
+	if err := updater.Available(); err != nil {
+		log.Info("agent image updates off", "why", err)
+	} else {
+		go updater.Loop(ctx)
+	}
+	return updater
+}
 
-	// /host restart ends the process with an error, so systemd's
-	// Restart=on-failure starts it again.
-	restart := make(chan struct{})
-	var restartOnce sync.Once
-	mgr.SetHost(&hostops.Host{
+// hostOps is what /host does on this machine; exit ends the process for
+// systemd to restart.
+func hostOps(cfg *config.Config, st *store.Store, gw *gateway.Gateway, updater *imageupdate.Updater, exit func()) *hostops.Host {
+	return &hostops.Host{
 		Build:     version,
 		Config:    cfg,
 		Started:   time.Now(),
-		Exit:      func() { restartOnce.Do(func() { close(restart) }) },
+		Exit:      exit,
 		Connected: gw.Connected,
 		Updater:   updater,
 		Accounts: func(ctx context.Context) []string {
@@ -224,18 +296,26 @@ func serve() error {
 			}
 			return ids
 		},
-	})
-
-	if err := mgr.Start(ctx); err != nil {
-		return err
 	}
-	logins := login.New(ctx, login.Config{Vault: vlt, Store: st, Lender: mgr, Notify: mgr.NotifyUser, PublicURL: cfg.PublicURL, Log: log})
-	go logins.WatchExpiry()
-	if err := gw.Start(ctx); err != nil {
-		return err
-	}
+}
 
-	srv := &web.Server{Store: st, Agents: mgr, Vault: vlt, Logins: logins, Gateway: gw, Images: images, Log: log, PublicURL: cfg.PublicURL, PreviewDomain: cfg.Preview, Version: version}
+// pruneSessions deletes expired panel sessions hourly.
+func pruneSessions(ctx context.Context, st *store.Store) {
+	t := time.NewTicker(time.Hour)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			st.PruneSessions(ctx)
+		}
+	}
+}
+
+// listen serves the panel until ctx ends or /host restart asks, and
+// returns errRestart for the latter.
+func listen(ctx context.Context, cfg *config.Config, srv *web.Server, restart <-chan struct{}, stop func(), log *slog.Logger) error {
 	handler, err := srv.Handler()
 	if err != nil {
 		return err
@@ -246,19 +326,6 @@ func serve() error {
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 	}
-	go func() {
-		t := time.NewTicker(time.Hour)
-		defer t.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-t.C:
-				st.PruneSessions(ctx)
-			}
-		}
-	}()
-
 	errc := make(chan error, 1)
 	var exitErr error
 	go func() {
@@ -277,7 +344,6 @@ func serve() error {
 	shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	httpServer.Shutdown(shutdown)
-	gw.Close()
 	return exitErr
 }
 
