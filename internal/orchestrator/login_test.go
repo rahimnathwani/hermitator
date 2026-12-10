@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rahimnathwani/hermitator/internal/login"
 	"github.com/rahimnathwani/hermitator/internal/store"
 )
 
@@ -46,7 +47,7 @@ out.flush()
 time.sleep(30)
 `
 
-func next(t *testing.T, ch <-chan LoginEvent) LoginEvent {
+func next(t *testing.T, ch <-chan login.Event) login.Event {
 	t.Helper()
 	select {
 	case ev, ok := <-ch:
@@ -57,7 +58,7 @@ func next(t *testing.T, ch <-chan LoginEvent) LoginEvent {
 	case <-time.After(30 * time.Second):
 		t.Fatal("no login event")
 	}
-	return LoginEvent{}
+	return login.Event{}
 }
 
 func TestClaudeLoginFromThePanel(t *testing.T) {
@@ -75,10 +76,10 @@ func TestClaudeLoginFromThePanel(t *testing.T) {
 	os.WriteFile(fake, []byte(fakeSetupToken), 0o755)
 	t.Setenv("HERMITATOR_REAL_CLAUDE", os.Getenv("HERMITATOR_CLAUDE_BIN"))
 	t.Setenv("HERMITATOR_CLAUDE_BIN", fake)
-	e.st.MarkNotice(ctx, e.user.ID, ClaudeExpiryNotice+"-30d")
+	e.st.MarkNotice(ctx, e.user.ID, login.ClaudeExpiryNotice+"-30d")
 
 	lctx, cancel := context.WithCancel(ctx)
-	ch, err := e.m.ClaudeLogin(lctx, e.user.ID)
+	ch, err := e.logins.Claude(lctx, e.user.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,33 +95,33 @@ func TestClaudeLoginFromThePanel(t *testing.T) {
 	// Only the user who started it can answer it.
 	other := &store.User{Email: "b@example.com", PasswordHash: "x", Role: store.RoleUser}
 	e.st.CreateUser(ctx, other)
-	if err := e.m.LoginCode(ctx, other.ID, ev.Login, "good#abc"); !errors.Is(err, ErrNoLogin) {
+	if err := e.logins.Code(ctx, other.ID, ev.Login, "good#abc"); !errors.Is(err, login.ErrNoLogin) {
 		t.Fatalf("someone else's code: %v", err)
 	}
-	if err := e.m.LoginCode(ctx, e.user.ID, ev.Login, "good#abc\nmore"); !errors.Is(err, ErrCodeFormat) {
+	if err := e.logins.Code(ctx, e.user.ID, ev.Login, "good#abc\nmore"); !errors.Is(err, login.ErrCodeFormat) {
 		t.Fatalf("a code with a newline in it: %v", err)
 	}
-	if err := e.m.LoginCode(ctx, e.user.ID, ev.Login, " good#abc "); err != nil {
+	if err := e.logins.Code(ctx, e.user.ID, ev.Login, " good#abc "); err != nil {
 		t.Fatal(err)
 	}
 	if got := e.m.vault.Secret(ctx, e.user.ID, store.SecretClaudeToken); got != "sk-ant-oat01-abcdefghijklmnopqrstuvwxyz0123456789" {
 		t.Fatalf("stored token = %q", got)
 	}
-	if e.st.NoticeSent(ctx, e.user.ID, ClaudeExpiryNotice+"-30d") {
+	if e.st.NoticeSent(ctx, e.user.ID, login.ClaudeExpiryNotice+"-30d") {
 		t.Fatal("the old token's expiry warning was kept")
 	}
-	if err := e.m.LoginCode(ctx, e.user.ID, ev.Login, "good#abc"); !errors.Is(err, ErrNoLogin) {
+	if err := e.logins.Code(ctx, e.user.ID, ev.Login, "good#abc"); !errors.Is(err, login.ErrNoLogin) {
 		t.Fatalf("a code for a finished login: %v", err)
 	}
 
 	// A wrong code is reported without waiting for setup-token to give up.
-	ch, err = e.m.ClaudeLogin(ctx, e.user.ID)
+	ch, err = e.logins.Claude(ctx, e.user.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	ev = next(t, ch)
 	start := time.Now()
-	if err := e.m.LoginCode(ctx, e.user.ID, ev.Login, "bad#abc"); err == nil || !strings.Contains(err.Error(), "not accepted") || strings.Contains(err.Error(), "sk-ant") {
+	if err := e.logins.Code(ctx, e.user.ID, ev.Login, "bad#abc"); err == nil || !strings.Contains(err.Error(), "not accepted") || strings.Contains(err.Error(), "sk-ant") {
 		t.Fatalf("wrong code: %v", err)
 	}
 	if time.Since(start) > 10*time.Second {
@@ -136,22 +137,22 @@ func TestClaudeExpiryWarnings(t *testing.T) {
 	saved := time.Now()
 	chat := "447700900123@s.whatsapp.net"
 
-	e.m.warnClaudeExpiry(ctx, saved.Add(200*24*time.Hour))
-	e.m.warnClaudeExpiry(ctx, saved.Add(340*24*time.Hour))
+	e.logins.WarnExpiry(ctx, saved.Add(200*24*time.Hour))
+	e.logins.WarnExpiry(ctx, saved.Add(340*24*time.Hour))
 	got := e.rec.wait(t, "text")
 	if got.chat != chat || !strings.Contains(got.body, "in 25 days") || !strings.Contains(got.body, "/settings#claude") {
 		t.Fatalf("month warning = %+v", got)
 	}
-	e.m.warnClaudeExpiry(ctx, saved.Add(341*24*time.Hour))
-	e.m.warnClaudeExpiry(ctx, saved.Add(363*24*time.Hour))
+	e.logins.WarnExpiry(ctx, saved.Add(341*24*time.Hour))
+	e.logins.WarnExpiry(ctx, saved.Add(363*24*time.Hour))
 	if got := e.rec.wait(t, "text"); !strings.Contains(got.body, "in 2 days") {
 		t.Fatalf("second warning = %q", got.body)
 	}
-	e.m.warnClaudeExpiry(ctx, saved.Add(400*24*time.Hour))
+	e.logins.WarnExpiry(ctx, saved.Add(400*24*time.Hour))
 	if got := e.rec.wait(t, "text"); !strings.Contains(got.body, "probably stopped working") {
 		t.Fatalf("after expiry = %q", got.body)
 	}
-	e.m.warnClaudeExpiry(ctx, saved.Add(401*24*time.Hour))
+	e.logins.WarnExpiry(ctx, saved.Add(401*24*time.Hour))
 	time.Sleep(100 * time.Millisecond)
 	e.rec.mu.Lock()
 	n := len(e.rec.log)

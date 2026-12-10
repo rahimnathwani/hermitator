@@ -78,7 +78,7 @@ func (m *Manager) hold(ctx context.Context, ag *store.Agent, msg im.Message) {
 		if spec, err := m.Spec(ag); err == nil {
 			if data, err := md.Fetch(ctx); err == nil {
 				name := media.FileName(md.FileName, md.MIME, msg.Time, 0)
-				if writeShared(spec, path.Join(turn.InboxDir, name), data) == nil {
+				if spec.WriteShared(path.Join(turn.InboxDir, name), data) == nil {
 					h.MediaFile = name
 				}
 			}

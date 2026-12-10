@@ -18,6 +18,7 @@ One process on the host, `hermitator serve`, contains:
 | Sandbox runtime | `internal/sandbox` | runsc, OverlayFS, network namespaces and nftables. |
 | Panel | `internal/web` | Server-rendered pages, server-sent events and the terminal WebSocket. |
 | Store | `internal/store` | SQLite in WAL mode. |
+| Sign-ins | `internal/login` | Claude, Antigravity and ChatGPT sign-ins from the panel, each run in a sandbox the orchestrator lends it, and warnings before a Claude token expires. |
 | Host command | `internal/hostcmd` | `/host` in chat: status, doctor, logs, the agent image and restarts. Sees agents through a two-method interface. |
 | Host operations | `internal/hostops` | What `/host` and `hermitator doctor` run on the machine: uptime, load, memory, disk, the journal, restarts. |
 | Image updater | `internal/imageupdate` | Builds a new agent image when its pinned packages have releases eight days old, and prunes unused ones. |

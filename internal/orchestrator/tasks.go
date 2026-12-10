@@ -329,7 +329,7 @@ func (m *Manager) writeTasks(ctx context.Context, spec *sandbox.Spec, ag *store.
 			NextRun: t.NextRun.In(loc).Format("2006-01-02 15:04 MST"), By: t.CreatedBy, Prompt: clip(t.Prompt, 300), If: clip(t.Check, 300)})
 	}
 	data, _ := json.MarshalIndent(out, "", "  ")
-	writeShared(spec, turn.TasksFile, data)
+	spec.WriteShared(turn.TasksFile, data)
 }
 
 func shortID(id string) string { return id[:min(6, len(id))] }

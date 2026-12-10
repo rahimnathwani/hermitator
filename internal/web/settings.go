@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/rahimnathwani/hermitator/internal/catalog"
-	"github.com/rahimnathwani/hermitator/internal/orchestrator"
+	"github.com/rahimnathwani/hermitator/internal/login"
 	"github.com/rahimnathwani/hermitator/internal/store"
 )
 
@@ -104,7 +104,7 @@ func (s *Server) saveSecret(w http.ResponseWriter, r *http.Request, v *viewer) {
 	}
 	s.Vault.ForgetSecrets(v.User.ID)
 	if name == store.SecretClaudeToken {
-		s.Store.ClearNotice(r.Context(), v.User.ID, orchestrator.ClaudeExpiryNotice)
+		s.Store.ClearNotice(r.Context(), v.User.ID, login.ClaudeExpiryNotice)
 	}
 	if value == "" {
 		s.audit(r, v, "secret.delete", name)
@@ -118,17 +118,17 @@ func (s *Server) saveSecret(w http.ResponseWriter, r *http.Request, v *viewer) {
 // codexLogin runs the ChatGPT device-code login and streams its progress.
 // Leaving the page cancels it.
 func (s *Server) codexLogin(w http.ResponseWriter, r *http.Request, v *viewer) {
-	events, err := s.Agents.CodexLogin(r.Context(), v.User.ID)
+	events, err := s.Logins.Codex(r.Context(), v.User.ID)
 	st, serr := newStream(w)
 	if serr != nil {
 		return
 	}
 	if err != nil {
 		msg := err.Error()
-		if errors.Is(err, orchestrator.ErrNoAgent) {
+		if errors.Is(err, login.ErrNoAgent) {
 			msg = "The login runs inside one of your agents' sandboxes. Create an agent first."
 		}
-		st.send("error", orchestrator.LoginEvent{Type: "error", Message: msg})
+		st.send("error", login.Event{Type: "error", Message: msg})
 		return
 	}
 	tick := time.NewTicker(pingInterval)
@@ -156,15 +156,15 @@ func (s *Server) codexLogin(w http.ResponseWriter, r *http.Request, v *viewer) {
 // the sign-in page comes back through claudeCode. Leaving the page
 // cancels it.
 func (s *Server) claudeLogin(w http.ResponseWriter, r *http.Request, v *viewer) {
-	s.cliLogin(w, r, v, s.Agents.ClaudeLogin)
+	s.cliLogin(w, r, v, s.Logins.Claude)
 }
 
 // agyLogin is claudeLogin for Antigravity's `agy acp --login`.
 func (s *Server) agyLogin(w http.ResponseWriter, r *http.Request, v *viewer) {
-	s.cliLogin(w, r, v, s.Agents.AgyLogin)
+	s.cliLogin(w, r, v, s.Logins.Agy)
 }
 
-func (s *Server) cliLogin(w http.ResponseWriter, r *http.Request, v *viewer, start func(context.Context, string) (<-chan orchestrator.LoginEvent, error)) {
+func (s *Server) cliLogin(w http.ResponseWriter, r *http.Request, v *viewer, start func(context.Context, string) (<-chan login.Event, error)) {
 	events, err := start(r.Context(), v.User.ID)
 	st, serr := newStream(w)
 	if serr != nil {
@@ -172,10 +172,10 @@ func (s *Server) cliLogin(w http.ResponseWriter, r *http.Request, v *viewer, sta
 	}
 	if err != nil {
 		msg := err.Error()
-		if errors.Is(err, orchestrator.ErrNoAgent) {
+		if errors.Is(err, login.ErrNoAgent) {
 			msg = "The sign-in runs inside one of your agents' sandboxes. Create an agent first."
 		}
-		st.send("error", orchestrator.LoginEvent{Type: "error", Message: msg})
+		st.send("error", login.Event{Type: "error", Message: msg})
 		return
 	}
 	tick := time.NewTicker(pingInterval)
@@ -201,9 +201,9 @@ func (s *Server) cliLogin(w http.ResponseWriter, r *http.Request, v *viewer, sta
 // was on the sign-in page. 400 means try another code; 409 means the login
 // is over and must be started again.
 func (s *Server) claudeCode(w http.ResponseWriter, r *http.Request, v *viewer) {
-	err := s.Agents.LoginCode(r.Context(), v.User.ID, formValue(r, "login"), r.FormValue("code"))
+	err := s.Logins.Code(r.Context(), v.User.ID, formValue(r, "login"), r.FormValue("code"))
 	switch {
-	case errors.Is(err, orchestrator.ErrCodeFormat):
+	case errors.Is(err, login.ErrCodeFormat):
 		http.Error(w, err.Error(), http.StatusBadRequest)
 	case err != nil:
 		http.Error(w, err.Error(), http.StatusConflict)
@@ -215,9 +215,9 @@ func (s *Server) claudeCode(w http.ResponseWriter, r *http.Request, v *viewer) {
 
 // agyCode is claudeCode for Antigravity's sign-in.
 func (s *Server) agyCode(w http.ResponseWriter, r *http.Request, v *viewer) {
-	err := s.Agents.LoginCode(r.Context(), v.User.ID, formValue(r, "login"), r.FormValue("code"))
+	err := s.Logins.Code(r.Context(), v.User.ID, formValue(r, "login"), r.FormValue("code"))
 	switch {
-	case errors.Is(err, orchestrator.ErrCodeFormat):
+	case errors.Is(err, login.ErrCodeFormat):
 		http.Error(w, err.Error(), http.StatusBadRequest)
 	case err != nil:
 		http.Error(w, err.Error(), http.StatusConflict)

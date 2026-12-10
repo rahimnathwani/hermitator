@@ -136,13 +136,13 @@ func (m *Manager) render(agentID string, chat chatRef, md, kind string) {
 	}
 	spec, err := m.Spec(ag)
 	if err == nil {
-		err = writeShared(spec, name+".html", []byte(renderPage(md, width)))
+		err = spec.WriteShared(name+".html", []byte(renderPage(md, width)))
 	}
 	if err != nil {
 		failed(err.Error())
 		return
 	}
-	defer removeShared(spec, name+".html", name+".png", name+".pdf")
+	defer spec.RemoveShared(name+".html", name+".png", name+".pdf")
 	argv := []string{"python3", "-", name + ".html", name, kind, strconv.Itoa(width)}
 	m.sandboxJob(agentID, "render", argv, []byte(renderScript), func(text string) { failed(strings.TrimPrefix(text, "⚠️ ")) }, func(r jobResult) {
 		got := strings.TrimSpace(string(r.out))

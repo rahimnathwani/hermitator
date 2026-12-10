@@ -19,6 +19,7 @@ import (
 	"github.com/rahimnathwani/hermitator/internal/catalog"
 	"github.com/rahimnathwani/hermitator/internal/guestfiles"
 	"github.com/rahimnathwani/hermitator/internal/im"
+	"github.com/rahimnathwani/hermitator/internal/login"
 	"github.com/rahimnathwani/hermitator/internal/sandbox"
 	"github.com/rahimnathwani/hermitator/internal/secrets"
 	"github.com/rahimnathwani/hermitator/internal/store"
@@ -238,12 +239,14 @@ func (r *recorder) wait(t *testing.T, kind string) sent {
 }
 
 type env struct {
-	m     *Manager
-	st    *store.Store
-	rec   *recorder
-	user  *store.User
-	agent *store.Agent
-	acct  *store.Account
+	m *Manager
+	// logins signs users in, borrowing m's sandboxes.
+	logins *login.Service
+	st     *store.Store
+	rec    *recorder
+	user   *store.User
+	agent  *store.Agent
+	acct   *store.Account
 	// free and used are what the disk guard measures.
 	free, used atomic.Int64
 }
@@ -330,15 +333,17 @@ func setup(t *testing.T, opts ...any) *env {
 	acct := &store.Account{UserID: user.ID, JID: "1:2@s.whatsapp.net", Status: store.AccountConnected}
 	st.CreateAccount(ctx, acct)
 
+	logins := login.New(ctx, login.Config{Vault: m.vault, Store: st, Lender: m, Notify: m.NotifyUser, PublicURL: cfg.PublicURL, Log: log})
 	t.Cleanup(func() {
 		cancel()
+		logins.Wait()
 		m.Wait()
 		if spec, err := m.Spec(agent); err == nil {
 			rt.Stop(context.Background(), spec)
 		}
 		st.Close()
 	})
-	e.m, e.st, e.rec, e.user, e.agent, e.acct = m, st, rec, user, agent, acct
+	e.m, e.logins, e.st, e.rec, e.user, e.agent, e.acct = m, logins, st, rec, user, agent, acct
 	return e
 }
 

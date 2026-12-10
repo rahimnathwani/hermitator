@@ -23,6 +23,7 @@ import (
 
 	"github.com/rahimnathwani/hermitator/internal/gateway"
 	"github.com/rahimnathwani/hermitator/internal/ids"
+	"github.com/rahimnathwani/hermitator/internal/login"
 	"github.com/rahimnathwani/hermitator/internal/orchestrator"
 	"github.com/rahimnathwani/hermitator/internal/sandbox"
 	"github.com/rahimnathwani/hermitator/internal/store"
@@ -53,7 +54,9 @@ type Server struct {
 	Store  *store.Store
 	Agents *orchestrator.Manager
 	// Vault holds users' secrets and providers.
-	Vault   *vault.Vault
+	Vault *vault.Vault
+	// Logins runs the sign-ins on the settings page.
+	Logins  *login.Service
 	Gateway Gateway
 	Images  *sandbox.Images
 	Log     *slog.Logger

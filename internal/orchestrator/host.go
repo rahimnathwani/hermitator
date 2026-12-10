@@ -52,16 +52,16 @@ func (m *Manager) NotifyOperators(ctx context.Context, text string) {
 		return
 	}
 	for _, u := range users {
-		if !m.notifyUser(ctx, u.ID, text) {
+		if !m.NotifyUser(ctx, u.ID, text) {
 			m.log.Info("host operator has no WhatsApp number to tell", "user", u.Email)
 		}
 	}
 }
 
-// notifyUser sends text to a user directly: on their own number's chat
+// NotifyUser sends text to a user directly: on their own number's chat
 // with itself, or from their agents' number to the first number they
 // message it from. It reports whether there was anywhere to send it.
-func (m *Manager) notifyUser(ctx context.Context, userID, text string) bool {
+func (m *Manager) NotifyUser(ctx context.Context, userID, text string) bool {
 	accounts, err := m.store.Accounts(ctx, userID)
 	if err != nil {
 		return false

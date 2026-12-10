@@ -19,6 +19,7 @@ import (
 	"net/netip"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 
 	"github.com/rahimnathwani/hermitator/internal/spool"
@@ -118,6 +119,32 @@ func (s *Spec) Shared() (*os.Root, error) {
 		return nil, err
 	}
 	return os.OpenRoot(s.SharedDir())
+}
+
+// WriteShared writes a file under the shared directory, making its
+// parent directories, without following anything the agent planted.
+func (s *Spec) WriteShared(name string, data []byte) error {
+	root, err := s.Shared()
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	if err := root.MkdirAll(path.Dir(name), 0o755); err != nil {
+		return err
+	}
+	return root.WriteFile(name, data, 0o644)
+}
+
+// RemoveShared removes files under the shared directory, if they exist.
+func (s *Spec) RemoveShared(names ...string) {
+	root, err := s.Shared()
+	if err != nil {
+		return
+	}
+	defer root.Close()
+	for _, n := range names {
+		root.Remove(n)
+	}
 }
 
 // prepare creates the host-side directories a sandbox needs.

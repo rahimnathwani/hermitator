@@ -723,7 +723,7 @@ func (m *Manager) saveMedia(ctx context.Context, spec *sandbox.Spec, msg im.Mess
 		ts = time.Now()
 	}
 	name := media.FileName(md.FileName, md.MIME, ts, seq)
-	if err := writeShared(spec, path.Join(turn.InboxDir, name), data); err != nil {
+	if err := spec.WriteShared(path.Join(turn.InboxDir, name), data); err != nil {
 		return fmt.Sprintf("[The user sent a %s that could not be saved: %v]", md.Kind, err), nil
 	}
 	guest := path.Join(m.rt.GuestShared(spec), turn.InboxDir, name)
@@ -776,29 +776,6 @@ func (m *Manager) transcribe(ctx context.Context, agentID string, data []byte, n
 
 // maxOutboxFile is the largest file an agent can send.
 const maxOutboxFile = 100 << 20
-
-func writeShared(spec *sandbox.Spec, name string, data []byte) error {
-	root, err := spec.Shared()
-	if err != nil {
-		return err
-	}
-	defer root.Close()
-	if err := root.MkdirAll(path.Dir(name), 0o755); err != nil {
-		return err
-	}
-	return root.WriteFile(name, data, 0o644)
-}
-
-func removeShared(spec *sandbox.Spec, names ...string) {
-	root, err := spec.Shared()
-	if err != nil {
-		return
-	}
-	defer root.Close()
-	for _, n := range names {
-		root.Remove(n)
-	}
-}
 
 func readShared(spec *sandbox.Spec, name string) ([]byte, error) {
 	root, err := spec.Shared()

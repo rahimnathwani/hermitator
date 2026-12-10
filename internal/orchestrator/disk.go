@@ -224,7 +224,7 @@ func (m *Manager) checkDisk(ctx context.Context) {
 		ag := byID[id]
 		m.log.Warn("disk guard: agent over its limit; stopping it", "agent", id, "used", m.diskUsedOf(id))
 		m.diskStop(ag)
-		m.notifyUser(ctx, ag.UserID, fmt.Sprintf("⏸ *%s* has %s of files, more than the %s an agent may, so it was stopped: its files are kept, but background processes ended, and its turns wait until it is back under. Free some space with /sh or from its Terminal tab.",
+		m.NotifyUser(ctx, ag.UserID, fmt.Sprintf("⏸ *%s* has %s of files, more than the %s an agent may, so it was stopped: its files are kept, but background processes ended, and its turns wait until it is back under. Free some space with /sh or from its Terminal tab.",
 			ag.Name, media.HumanSize(m.diskUsedOf(id)), media.HumanSize(m.diskLimit())))
 	}
 	if recovered {

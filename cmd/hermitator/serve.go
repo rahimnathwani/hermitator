@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/rahimnathwani/hermitator/internal/egress"
+	"github.com/rahimnathwani/hermitator/internal/login"
 	"github.com/rahimnathwani/hermitator/internal/vault"
 
 	"github.com/rahimnathwani/hermitator/internal/config"
@@ -228,11 +229,13 @@ func serve() error {
 	if err := mgr.Start(ctx); err != nil {
 		return err
 	}
+	logins := login.New(ctx, login.Config{Vault: vlt, Store: st, Lender: mgr, Notify: mgr.NotifyUser, PublicURL: cfg.PublicURL, Log: log})
+	go logins.WatchExpiry()
 	if err := gw.Start(ctx); err != nil {
 		return err
 	}
 
-	srv := &web.Server{Store: st, Agents: mgr, Vault: vlt, Gateway: gw, Images: images, Log: log, PublicURL: cfg.PublicURL, PreviewDomain: cfg.Preview, Version: version}
+	srv := &web.Server{Store: st, Agents: mgr, Vault: vlt, Logins: logins, Gateway: gw, Images: images, Log: log, PublicURL: cfg.PublicURL, PreviewDomain: cfg.Preview, Version: version}
 	handler, err := srv.Handler()
 	if err != nil {
 		return err

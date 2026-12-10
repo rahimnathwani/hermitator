@@ -25,6 +25,7 @@ import (
 	"github.com/rahimnathwani/hermitator/internal/auth"
 	"github.com/rahimnathwani/hermitator/internal/catalog"
 	"github.com/rahimnathwani/hermitator/internal/gateway"
+	"github.com/rahimnathwani/hermitator/internal/login"
 	"github.com/rahimnathwani/hermitator/internal/orchestrator"
 	"github.com/rahimnathwani/hermitator/internal/sandbox"
 	"github.com/rahimnathwani/hermitator/internal/secrets"
@@ -108,7 +109,8 @@ func setup(t *testing.T) *fixture {
 	if err := mgr.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
-	s := &Server{Store: st, Agents: mgr, Vault: vlt, Gateway: noGateway{}, Images: &sandbox.Images{Dir: images}, Log: log, PublicURL: "http://test", PreviewDomain: "preview.test",
+	logins := login.New(ctx, login.Config{Vault: vlt, Store: st, Lender: mgr, Notify: mgr.NotifyUser, PublicURL: "http://test", Log: log})
+	s := &Server{Store: st, Agents: mgr, Vault: vlt, Logins: logins, Gateway: noGateway{}, Images: &sandbox.Images{Dir: images}, Log: log, PublicURL: "http://test", PreviewDomain: "preview.test",
 		GitHub: func(_ context.Context, token string) (GitHubUser, error) {
 			if token != "gho_good_token_123" {
 				return GitHubUser{}, errors.New("GitHub said 401 Unauthorized")
