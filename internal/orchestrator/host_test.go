@@ -116,12 +116,12 @@ func TestHostLogsAreRedacted(t *testing.T) {
 }
 
 func TestHostRestartAsksFirstAndSaysWhenBack(t *testing.T) {
-	e := setup(t)
+	state := t.TempDir()
+	e := setup(t, func(c *Config) { c.StateDir = state })
 	ctx := context.Background()
 	e.st.SetHostOperator(ctx, e.user.ID, true)
 	h := &fakeHost{}
 	e.m.SetHost(h)
-	e.m.cfg.StateDir = t.TempDir()
 	const me = "447700900123"
 	e.st.AddOwnerNumber(ctx, e.user.ID, me)
 	chat := me + "@s.whatsapp.net"
@@ -143,7 +143,7 @@ func TestHostRestartAsksFirstAndSaysWhenBack(t *testing.T) {
 	}
 
 	// The next process finds the notice and tells the same chat.
-	path := filepath.Join(e.m.cfg.StateDir, restartNoticeFile)
+	path := filepath.Join(state, "restart-notice.json")
 	if _, err := os.Stat(path); err != nil {
 		t.Fatal("no restart notice written")
 	}

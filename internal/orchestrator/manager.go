@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/rahimnathwani/hermitator/internal/hostcmd"
 	"github.com/rahimnathwani/hermitator/internal/im"
 	"github.com/rahimnathwani/hermitator/internal/sandbox"
 	"github.com/rahimnathwani/hermitator/internal/store"
@@ -105,7 +106,7 @@ type Manager struct {
 	stopped bool
 	stt     Transcriber
 	tts     Speaker
-	host    HostOps
+	host    *hostcmd.Commands
 	disk    diskGuard
 
 	ctx    context.Context
@@ -157,7 +158,9 @@ func New(cfg Config, st *store.Store, v *vault.Vault, rt sandbox.Runtime, log *s
 	if cfg.DiskUsed == nil {
 		cfg.DiskUsed = (*sandbox.Spec).DiskUsage
 	}
-	return &Manager{cfg: cfg, store: st, vault: v, rt: rt, log: log, actors: map[string]*actor{}, checking: map[string]bool{}, msgr: nopMessenger{}}
+	m := &Manager{cfg: cfg, store: st, vault: v, rt: rt, log: log, actors: map[string]*actor{}, checking: map[string]bool{}, msgr: nopMessenger{}}
+	m.host = &hostcmd.Commands{Store: st, Vault: v, Agents: hostAgents{m}, Images: cfg.Images, StateDir: cfg.StateDir, Log: log}
+	return m
 }
 
 // SetMessenger connects the manager to the chat gateway.

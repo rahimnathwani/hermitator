@@ -75,9 +75,9 @@ func (m *Manager) HandleMessage(ctx context.Context, msg im.Message) (queued boo
 	}
 	if isCmd && cmd.Name == "host" && owner {
 		// About the server, not an agent, so it works in any chat that is
-		// the owner's alone to read; see hostChat.
-		if m.hostChat(ctx, acct, msg) {
-			m.hostCommand(ctx, acct, msg, cmd.Arg, reply)
+		// the owner's alone to read; see hostcmd.Commands.Allowed.
+		if m.host.Allowed(ctx, acct, msg) {
+			m.host.Run(m.ctx, acct, msg, cmd.Arg, reply)
 		}
 		return false
 	}

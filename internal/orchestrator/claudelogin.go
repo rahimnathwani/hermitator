@@ -16,6 +16,7 @@ import (
 	"github.com/rahimnathwani/hermitator/internal/sandbox"
 	"github.com/rahimnathwani/hermitator/internal/spool"
 	"github.com/rahimnathwani/hermitator/internal/store"
+	"github.com/rahimnathwani/hermitator/internal/vault"
 )
 
 // A Claude token from the panel: `claude setup-token` runs in one of the
@@ -185,7 +186,7 @@ func (m *Manager) cliLogin(ctx context.Context, userID string, k cliLogin) (<-ch
 			case "done":
 				m.log.Info(k.name+" login", "agent", ag.ID, "login", login, "outcome", "token saved")
 			case "error":
-				m.log.Warn(k.name+" login", "agent", ag.ID, "login", login, "outcome", redactTokens(ev.Message))
+				m.log.Warn(k.name+" login", "agent", ag.ID, "login", login, "outcome", vault.RedactTokens(ev.Message))
 			}
 			if ev.Type == "done" || ev.Type == "error" {
 				select {

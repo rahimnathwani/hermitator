@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -276,3 +277,10 @@ func (v *Vault) Everyone(ctx context.Context) Redactor {
 	}
 	return NewRedactor(values)
 }
+
+// tokenPattern catches credentials by their shape, for any the store does
+// not hold: an agent's own key that ended up in an error message, say.
+var tokenPattern = regexp.MustCompile(`\b(sk-ant-[A-Za-z0-9_-]{8,}|sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abprs]-[A-Za-z0-9-]{10,})`)
+
+// RedactTokens removes anything shaped like a well-known credential.
+func RedactTokens(s string) string { return tokenPattern.ReplaceAllString(s, "[secret removed]") }
