@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path"
 	"path/filepath"
@@ -104,205 +105,306 @@ func (m *Manager) agentPrompt(spec *sandbox.Spec, loc *time.Location, last im.Me
 func (m *Manager) runTurn(a *actor, t *activeTurn, batch []im.Message) bool {
 	ctx, cancel := context.WithTimeout(m.ctx, m.cfg.MaxTurn)
 	defer cancel()
-	last := batch[len(batch)-1]
-	chat := m.turnChat(batch)
-
-	agent, err := m.store.Agent(ctx, a.id)
-	if err != nil {
-		m.log.Error("turn for unknown agent", "agent", a.id, "err", err)
+	r := &turnRun{m: m, a: a, t: t, batch: batch, last: batch[len(batch)-1], chat: m.turnChat(batch)}
+	if !r.load(ctx) {
 		return false
 	}
-	log := m.log.With("agent", agent.ID, "turn", t.id)
-	key := threadOf(last, agent.ID)
-	th, err := m.store.Thread(ctx, key)
-	if err != nil {
-		log.Error("load conversation", "err", err)
-		th = &store.Thread{ThreadKey: key}
-	}
-
 	// From here the batch is answered, if only with an error: a restart
 	// must not hand it over again (an interrupted turn offers /retry).
-	m.answered(batch...)
-	for _, msg := range batch {
-		chatRef{m: m, msg: msg}.markRead()
-	}
-	chat.react("⏳")
-	stopTyping := chat.typing(ctx)
+	stopTyping := r.acknowledge(ctx)
 	defer stopTyping()
-	m.hub.publish(a.id, UIEvent{Kind: "turn_start", TurnID: t.id, Input: summarizeBatch(batch)})
+	if problem := r.ready(ctx); problem != "" {
+		return r.fail(ctx, problem)
+	}
 
-	fail := func(text string) bool {
-		chat.send(text)
-		chat.react("❌")
-		m.hub.publish(a.id, UIEvent{Kind: "turn_end", TurnID: t.id, Status: store.TurnError, Output: text})
-		if !chat.ok() {
-			m.recordFailed(ctx, t.id, agent, batch, text)
-		}
+	prompt, sent, images, held, fork := r.compose(ctx)
+	rec := r.record(ctx, prompt)
+	req := m.turnRequest(ctx, t, r.agent, r.spec, r.th, batch, r.creds, sent, images, fork)
+	client, err := r.submit(ctx, req)
+	if err != nil {
+		return m.finish(ctx, r.chat, rec, nil, "⚠️ Could not hand the turn to the sandbox: "+err.Error(), false)
+	}
+	m.releaseHeld(ctx, held)
+
+	out := r.follow(ctx, &client, rec)
+	// A turn stopped at MaxTurn has used up ctx, and wrapping up with it
+	// failed silently: the turn stayed "running" in the database, and the
+	// next restart told its chat it had been cut short.
+	ctx, wrapUp := context.WithTimeout(m.ctx, time.Minute)
+	defer wrapUp()
+	r.tidy(ctx, &client, out)
+	r.account(ctx, rec, out.result, prompt)
+	return r.conclude(ctx, &client, rec, out, req.MaxCostUSD)
+}
+
+// turnRun is one turn on its way through runTurn's steps.
+type turnRun struct {
+	m     *Manager
+	a     *actor
+	t     *activeTurn
+	batch []im.Message
+	last  im.Message
+	chat  chatRef
+	// Set by load.
+	agent *store.Agent
+	log   *slog.Logger
+	key   store.ThreadKey
+	th    *store.Thread
+	// Set by ready.
+	spec   *sandbox.Spec
+	creds  vault.Credentials
+	wake   string
+	wakeMS int
+}
+
+// load reads the agent and the conversation the batch belongs to.
+func (r *turnRun) load(ctx context.Context) bool {
+	agent, err := r.m.store.Agent(ctx, r.a.id)
+	if err != nil {
+		r.m.log.Error("turn for unknown agent", "agent", r.a.id, "err", err)
 		return false
 	}
-
-	if over := m.overCap(ctx, agent); over != "" {
-		return fail(over)
-	}
-	creds, problem := m.vault.For(ctx, agent)
-	if problem != "" {
-		return fail(problem)
-	}
-	chat.redact = vault.NewRedactor(creds.Redact)
-
-	spec, err := m.Spec(agent)
+	r.agent = agent
+	r.log = r.m.log.With("agent", agent.ID, "turn", r.t.id)
+	r.key = threadOf(r.last, agent.ID)
+	r.th, err = r.m.store.Thread(ctx, r.key)
 	if err != nil {
-		log.Error("spec", "err", err)
-		return fail("⚠️ This agent's sandbox is misconfigured: " + err.Error())
+		r.log.Error("load conversation", "err", err)
+		r.th = &store.Thread{ThreadKey: r.key}
 	}
-	m.vault.UsePlaceholders(ctx, agent, spec.TrustsEgress(), &creds)
-	if creds.Placeholders && agent.Harness == store.HarnessAgy {
+	return true
+}
+
+// acknowledge marks the batch taken and shows the chat and the panel that
+// the agent is on it. The returned func stops the typing indicator.
+func (r *turnRun) acknowledge(ctx context.Context) (stopTyping func()) {
+	r.m.answered(r.batch...)
+	for _, msg := range r.batch {
+		chatRef{m: r.m, msg: msg}.markRead()
+	}
+	r.chat.react("⏳")
+	stopTyping = r.chat.typing(ctx)
+	r.m.hub.publish(r.a.id, UIEvent{Kind: "turn_start", TurnID: r.t.id, Input: summarizeBatch(r.batch)})
+	return stopTyping
+}
+
+// fail ends a turn that could not start, saying why in the chat.
+func (r *turnRun) fail(ctx context.Context, text string) bool {
+	r.chat.send(text)
+	r.chat.react("❌")
+	r.m.hub.publish(r.a.id, UIEvent{Kind: "turn_end", TurnID: r.t.id, Status: store.TurnError, Output: text})
+	if !r.chat.ok() {
+		r.m.recordFailed(ctx, r.t.id, r.agent, r.batch, text)
+	}
+	return false
+}
+
+// ready checks the turn may run, gathers its credentials and wakes the
+// sandbox, or says in a chat-ready sentence why not.
+func (r *turnRun) ready(ctx context.Context) (problem string) {
+	m := r.m
+	if over := m.overCap(ctx, r.agent); over != "" {
+		return over
+	}
+	creds, problem := m.vault.For(ctx, r.agent)
+	if problem != "" {
+		return problem
+	}
+	r.chat.redact = vault.NewRedactor(creds.Redact)
+
+	spec, err := m.Spec(r.agent)
+	if err != nil {
+		r.log.Error("spec", "err", err)
+		return "⚠️ This agent's sandbox is misconfigured: " + err.Error()
+	}
+	m.vault.UsePlaceholders(ctx, r.agent, spec.TrustsEgress(), &creds)
+	if creds.Placeholders && r.agent.Harness == store.HarnessAgy {
 		// The proxy cannot yet stand in for a Google sign-in, and handing
 		// agy the real token would break the promise the setting makes.
-		return fail("⚠️ Antigravity cannot run while *Keep them out of the sandbox* is on in Settings: it needs its Google token inside. Turn that off, or /switch this agent to claude or pi.")
+		return "⚠️ Antigravity cannot run while *Keep them out of the sandbox* is on in Settings: it needs its Google token inside. Turn that off, or /switch this agent to claude or pi."
 	}
 	woke := time.Now()
 	wake, err := m.rt.Wake(ctx, spec)
 	if err != nil {
-		log.Error("wake", "err", err)
-		return fail("⚠️ Could not start the sandbox: " + err.Error())
+		r.log.Error("wake", "err", err)
+		return "⚠️ Could not start the sandbox: " + err.Error()
 	}
-	wakeMS := int(time.Since(woke).Milliseconds())
-	a.do(func(a *actor) { a.setState(sandbox.Running) })
+	r.spec, r.creds, r.wake, r.wakeMS = spec, creds, wake, int(time.Since(woke).Milliseconds())
+	r.a.do(func(a *actor) { a.setState(sandbox.Running) })
+	return ""
+}
 
-	prompt, images := m.buildPrompt(ctx, spec, batch)
-	var held []*store.HeldMessage
-	if last.AccountID != "" {
-		held, _ = m.store.Held(ctx, last.AccountID, last.Chat)
+// compose builds the prompt: prompt is what was asked, as /retry and
+// /sessions keep it, and sent is what the agent gets, with a note about
+// turns running beside it. held are the messages it now covers.
+func (r *turnRun) compose(ctx context.Context) (prompt, sent string, images []turn.Image, held []*store.HeldMessage, fork bool) {
+	m := r.m
+	prompt, images = m.buildPrompt(ctx, r.spec, r.batch)
+	if r.last.AccountID != "" {
+		held, _ = m.store.Held(ctx, r.last.AccountID, r.last.Chat)
 	}
-	if context := m.heldContext(ctx, spec, held); context != "" {
+	if context := m.heldContext(ctx, r.spec, held); context != "" {
 		prompt = context + "\n\n" + prompt
 	}
-	if th.SessionID == "" {
-		th.SessionID = ids.UUID()
-		m.store.SetThreadSession(ctx, key, th.SessionID)
+	if r.th.SessionID == "" {
+		r.th.SessionID = ids.UUID()
+		m.store.SetThreadSession(ctx, r.key, r.th.SessionID)
 	}
-	var fork bool
 	var beside []time.Time
-	a.call(func(a *actor) error {
-		fork = a.forkNext[key]
-		delete(a.forkNext, key)
+	r.a.call(func(a *actor) error {
+		fork = a.forkNext[r.key]
+		delete(a.forkNext, r.key)
 		for _, o := range a.turns {
-			if o != t && !o.started.IsZero() { // not a look before sleep
+			if o != r.t && !o.started.IsZero() { // not a look before sleep
 				beside = append(beside, o.started)
 			}
 		}
 		return nil
 	})
-	// The note goes to the agent only: /retry and /sessions keep what
-	// was asked.
-	sent := prompt
-	if note := alongside(beside, m.location(ctx, agent)); note != "" {
+	sent = prompt
+	if note := alongside(beside, m.location(ctx, r.agent)); note != "" {
 		sent = note + "\n\n" + prompt
 	}
+	return prompt, sent, images, held, fork
+}
 
+// record stores the turn as started.
+func (r *turnRun) record(ctx context.Context, prompt string) *store.Turn {
 	rec := &store.Turn{
-		ID: t.id, AgentID: agent.ID, AccountID: last.AccountID, ChatJID: last.Chat,
-		Harness: agent.Harness, SessionID: th.SessionID, Input: clip(prompt, 4000), Prompt: prompt, Wake: wake, WakeMS: wakeMS,
+		ID: r.t.id, AgentID: r.agent.ID, AccountID: r.last.AccountID, ChatJID: r.last.Chat,
+		Harness: r.agent.Harness, SessionID: r.th.SessionID, Input: clip(prompt, 4000), Prompt: prompt, Wake: r.wake, WakeMS: r.wakeMS,
 	}
-	if err := m.store.CreateTurn(ctx, rec); err != nil {
-		log.Error("record turn", "err", err)
+	if err := r.m.store.CreateTurn(ctx, rec); err != nil {
+		r.log.Error("record turn", "err", err)
 	}
-	log.Info("turn started", "harness", agent.Harness, "wake", wake, "wake_ms", wakeMS, "messages", len(batch))
+	r.log.Info("turn started", "harness", r.agent.Harness, "wake", r.wake, "wake_ms", r.wakeMS, "messages", len(r.batch))
+	return rec
+}
 
-	req := m.turnRequest(ctx, t, agent, spec, th, batch, creds, sent, images, fork)
-	m.writeTasks(ctx, spec, agent)
+// submit hands the turn to the guest as a spool job.
+func (r *turnRun) submit(ctx context.Context, req turn.Request) (spool.Client, error) {
+	m := r.m
+	m.writeTasks(ctx, r.spec, r.agent)
 	system := req.SystemPrompt
-	a.do(func(a *actor) {
+	r.a.do(func(a *actor) {
 		if a.lastSystem == nil {
 			a.lastSystem = map[store.ThreadKey]string{}
 		}
-		a.lastSystem[key] = system
+		a.lastSystem[r.key] = system
 	})
 	stdin, _ := json.Marshal(req)
-	client := spec.Spool()
-	if err := client.Submit(spool.Job{ID: t.id, Argv: []string{"hermitator-guest", "turn"}, Stdin: stdin}); err != nil {
-		return m.finish(ctx, chat, rec, nil, "⚠️ Could not hand the turn to the sandbox: "+err.Error(), false)
+	client := r.spec.Spool()
+	if err := client.Submit(spool.Job{ID: r.t.id, Argv: []string{"hermitator-guest", "turn"}, Stdin: stdin}); err != nil {
+		return client, err
 	}
-	t.submitted(&client)
-	if agent.Harness == store.HarnessClaude || agent.Harness == store.HarnessAgy {
-		a.do(func(a *actor) {
+	r.t.submitted(&client)
+	if r.agent.Harness == store.HarnessClaude || r.agent.Harness == store.HarnessAgy {
+		t := r.t
+		steer := chatKey(r.last)
+		r.a.do(func(a *actor) {
 			if a.turns[t.key] == t {
-				t.steerTo = chatKey(last)
+				t.steerTo = steer
 			}
 		})
 	}
-	m.releaseHeld(ctx, held)
+	return client, nil
+}
 
+// turnOutcome is how following a turn's job ended, and what tidy needs.
+type turnOutcome struct {
+	exit       spool.Exit
+	err        error
+	died       bool
+	result     *turn.Event
+	filesSent  *atomic.Int32
+	others     func(turnID string) bool
+	stopOutbox func()
+}
+
+// follow reads the turn's events until its job ends, delivering what the
+// agent sends meanwhile and keeping the chat posted.
+func (r *turnRun) follow(ctx context.Context, client *spool.Client, rec *store.Turn) turnOutcome {
+	m, t, chat := r.m, r.t, r.chat
 	// A turn that runs on for a while gets one progress note in the chat,
 	// edited in place as the work moves on: edits make no sound on the
 	// phone, so the owner can glance without being nagged. Set before any
 	// goroutine below takes its copy of chat.
 	note := &progressNote{}
 	chat.note = note
+	r.chat = chat
 
-	var filesSent atomic.Int32
-	others := a.othersLive(t.id)
-	stopOutbox := m.deliverDuringTurn(ctx, spec, agent, chat, &filesSent, others)
+	out := turnOutcome{filesSent: &atomic.Int32{}, others: r.a.othersLive(t.id)}
+	out.stopOutbox = m.deliverDuringTurn(ctx, r.spec, r.agent, chat, out.filesSent, out.others)
 	followCtx, stopFollow := context.WithCancel(ctx)
-	died := m.watchSandbox(followCtx, stopFollow, spec)
+	died := m.watchSandbox(followCtx, stopFollow, r.spec)
 	if chat.ok() && !chat.quiet {
 		go m.keepProgressNote(followCtx, chat, t, note)
 	}
 	t.progress.Store(&stallState{at: time.Now()})
 	go m.warnStall(followCtx, chat, &t.progress)
 
-	events := &turnEvents{ctx: ctx, m: m, a: a, t: t, agent: agent, rec: rec, chat: chat, key: key}
-	exit, err := client.Follow(followCtx, t.id, events.handle)
+	events := &turnEvents{ctx: ctx, m: m, a: r.a, t: t, agent: r.agent, rec: rec, chat: chat, key: r.key}
+	out.exit, out.err = client.Follow(followCtx, t.id, events.handle)
 	stopFollow()
-	// A turn stopped at MaxTurn has used up ctx, and wrapping up with it
-	// failed silently: the turn stayed "running" in the database, and the
-	// next restart told its chat it had been cut short.
-	ctx, wrapUp := context.WithTimeout(m.ctx, time.Minute)
-	defer wrapUp()
-	m.requeueUnsteered(a, t, &client, last)
-	stopOutbox()
-	filesSent.Add(int32(m.deliverOutbox(ctx, spec, chat, others)))
-	m.handleRequests(ctx, spec, agent, chat, others)
-	if err != nil && !died.Load() {
-		client.Cancel(t.id, 15*time.Second)
+	out.died, out.result = died.Load(), events.result
+	return out
+}
+
+// tidy finishes what follow started once the job has ended: messages the
+// turn did not take, the outbox, the agent's requests, and the job.
+func (r *turnRun) tidy(ctx context.Context, client *spool.Client, out turnOutcome) {
+	m := r.m
+	m.requeueUnsteered(r.a, r.t, client, r.last)
+	out.stopOutbox()
+	out.filesSent.Add(int32(m.deliverOutbox(ctx, r.spec, r.chat, out.others)))
+	m.handleRequests(ctx, r.spec, r.agent, r.chat, out.others)
+	if out.err != nil && !out.died {
+		client.Cancel(r.t.id, 15*time.Second)
 	} else {
-		client.Remove(t.id)
+		client.Remove(r.t.id)
 	}
+}
 
-	result := events.result
-	m.store.TouchThread(ctx, key)
-	if result != nil && result.Type == turn.EventResult {
-		if reviewable(batch) {
-			m.store.CountReviewTurn(ctx, key)
-		}
-		m.accountSession(ctx, agent, th, result, prompt)
-		if result.ContextTokens > 0 {
-			rec.ContextTokens = result.ContextTokens
-			m.store.SetThreadContext(ctx, key, result.ContextTokens)
-		}
+// account records what the turn's result says about its conversation.
+func (r *turnRun) account(ctx context.Context, rec *store.Turn, result *turn.Event, prompt string) {
+	m := r.m
+	m.store.TouchThread(ctx, r.key)
+	if result == nil || result.Type != turn.EventResult {
+		return
 	}
+	if reviewable(r.batch) {
+		m.store.CountReviewTurn(ctx, r.key)
+	}
+	m.accountSession(ctx, r.agent, r.th, result, prompt)
+	if result.ContextTokens > 0 {
+		rec.ContextTokens = result.ContextTokens
+		m.store.SetThreadContext(ctx, r.key, result.ContextTokens)
+	}
+}
 
+// conclude delivers the turn's reply, or says why there is none.
+func (r *turnRun) conclude(ctx context.Context, client *spool.Client, rec *store.Turn, out turnOutcome, budget float64) bool {
+	m, chat, result := r.m, r.chat, out.result
 	switch {
-	case died.Load():
+	case out.died:
 		return m.finish(ctx, chat, rec, nil, "⚠️ The sandbox stopped in the middle of the turn (out of memory?).", false)
-	case errors.Is(err, context.DeadlineExceeded):
+	case errors.Is(out.err, context.DeadlineExceeded):
 		return m.finish(ctx, chat, rec, nil, fmt.Sprintf("⚠️ The turn ran for over %s and was stopped.", m.cfg.MaxTurn), true)
-	case err != nil:
-		return m.finish(ctx, chat, rec, nil, "⚠️ Lost track of the turn: "+err.Error(), true)
-	case t.wasAborted():
+	case out.err != nil:
+		return m.finish(ctx, chat, rec, nil, "⚠️ Lost track of the turn: "+out.err.Error(), true)
+	case r.t.wasAborted():
 		rec.Status = store.TurnAborted
 		return m.finish(ctx, chat, rec, result, "", true)
 	case result == nil:
-		detail := strings.TrimSpace(client.Stderr(t.id, 600))
+		detail := strings.TrimSpace(client.Stderr(r.t.id, 600))
 		if detail == "" {
-			detail = exit.String()
+			detail = out.exit.String()
 		}
 		return m.finish(ctx, chat, rec, nil, "⚠️ The agent exited without replying: "+detail, true)
 	case result.StopReason == turn.StopBudget:
 		return m.finish(ctx, chat, rec, result, fmt.Sprintf("💸 Stopped partway: this turn reached the $%.2f left under your spending limit. "+
-			"Raise the limit in hermitator's Settings, then send /retry to carry on.", req.MaxCostUSD), true)
-	case result.Type == turn.EventResult && !result.IsError && strings.TrimSpace(result.Text) == "" && filesSent.Load() == 0:
+			"Raise the limit in hermitator's Settings, then send /retry to carry on.", budget), true)
+	case result.Type == turn.EventResult && !result.IsError && strings.TrimSpace(result.Text) == "" && out.filesSent.Load() == 0:
 		// Said nothing and sent nothing: from the chat, indistinguishable
 		// from a turn that failed, so it counts as one.
 		rec.CostUSD = result.CostUSD
