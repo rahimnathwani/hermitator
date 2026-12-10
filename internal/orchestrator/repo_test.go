@@ -88,7 +88,9 @@ func TestConsoleTurnThatCannotRunIsRecorded(t *testing.T) {
 	e.m.Prompt(store.ThreadKey{AgentID: e.agent.ID}, "set yourself up")
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
-		if turns, _ := e.st.Turns(ctx, e.agent.ID, 5); len(turns) == 1 {
+		// A failed turn is recorded as started and then finished; only
+		// the finished one says why.
+		if turns, _ := e.st.Turns(ctx, e.agent.ID, 5); len(turns) == 1 && turns[0].Status != store.TurnRunning {
 			if turns[0].Status != store.TurnError || !strings.Contains(turns[0].Output, "no Claude token") || turns[0].Prompt != "set yourself up" {
 				t.Fatalf("turn = %+v", turns[0])
 			}
