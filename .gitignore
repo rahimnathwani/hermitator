@@ -6,8 +6,10 @@
 *.key
 id_ed25519*
 
-# build
+# build: make build writes to bin/; a bare go build at the root leaves these
 /bin/
+/hermitator
+/hermitator-guest
 /dist/
 *.test
 *.out
