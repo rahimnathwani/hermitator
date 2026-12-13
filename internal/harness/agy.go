@@ -504,6 +504,11 @@ func (t *agyTurn) closeSegment() {
 }
 
 func (t *agyTurn) answer(m rpcMessage) {
+	// agy sends a prompt's updates before its answer, and the reader queues
+	// them in that order, but on two channels the turn's select picks from
+	// at random: take in the ones still queued, or the reply is cut where
+	// the answer overtook them.
+	t.drainInto()
 	t.prompts--
 	t.lastUpdate = time.Now()
 	t.closeSegment()

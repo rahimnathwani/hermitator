@@ -278,3 +278,23 @@ func TestPrices(t *testing.T) {
 		t.Fatal("an unpriced model was priced")
 	}
 }
+
+// An answer handled before the updates agy sent ahead of it must not cut
+// the reply where it overtook them.
+func TestAgyAnswerTakesInQueuedText(t *testing.T) {
+	tr := &agyTurn{req: &turn.Request{}, emit: func(turn.Event) {}, updates: make(chan acpUpdate, 4), tools: map[string]bool{}, prompts: 1}
+	for _, s := range []string{"All ", "done."} {
+		var u acpUpdate
+		u.Update.Kind = "agent_message_chunk"
+		u.Update.Content, _ = json.Marshal(map[string]string{"type": "text", "text": s})
+		if s == "All " {
+			tr.update(u)
+			continue
+		}
+		tr.updates <- u
+	}
+	tr.answer(rpcMessage{Result: json.RawMessage(`{"stopReason":"end_turn"}`)})
+	if tr.lastText != "All done." {
+		t.Fatalf("reply = %q", tr.lastText)
+	}
+}
