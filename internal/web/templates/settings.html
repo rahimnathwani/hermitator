@@ -192,14 +192,14 @@
   <div class="setting" id="providers">
     <div class="about">
       <h3>Your own providers</h3>
-      <p>Any service that speaks OpenAI's Responses or Chat Completions API, for pi agents. Add one here, then choose it as an agent's provider.</p>
+      <p>Any service that speaks OpenAI's Responses or Chat Completions API, or Anthropic's Messages API, for pi agents. Add one here, then choose it as an agent's provider.</p>
       <p class="hint">Turns on these count as $0 against your spending limits: hermitator does not know their prices.</p>
     </div>
     <div class="control">
       {{with $d.Providers}}
       <ul class="numbers">
         {{range .}}
-        <li id="{{.ID}}"><span><span class="mono">{{.Name}}</span> <span class="muted small">{{.APIName}} at {{.BaseURL}} · {{join .Models ", "}}{{if .KeySaved.IsZero}} · no key{{else}} · key saved {{ago .KeySaved}}{{end}}</span></span>
+        <li id="{{.ID}}"><span><span class="mono">{{.Name}}</span> <span class="muted small">{{.APIName}} at {{.BaseURL}} · {{join .ModelLines ", "}}{{if .KeySaved.IsZero}} · no key{{else}} · key saved {{ago .KeySaved}}{{end}}</span></span>
           <span class="form-row">
           <a class="button small" href="/settings?provider={{.Name}}#providers">Edit</a>
           <form method="post" action="/settings/providers/delete" data-confirm="Remove provider" data-confirm-title="Remove {{.Name}}?">
@@ -221,15 +221,16 @@
           <input name="name" value="{{$e.Name}}" placeholder="explabs" required pattern="[a-z][a-z0-9\-]{0,29}" autocomplete="off" spellcheck="false" class="mono"{{if $e.Name}} readonly{{end}}>
           <p class="hint">{{if $e.Name}}Editing {{$e.Name}}. <a href="/settings#providers">Add another instead</a>.{{else}}Lowercase letters, digits and dashes. Saving under a name you already use replaces that provider.{{end}}</p></label>
         <fieldset class="field"><legend>API</legend>
-          <div class="seg">{{range $d.APIs}}<label><input type="radio" name="api" value="{{.ID}}"{{if eq .ID $e.API}} checked{{end}}><span>{{.Name}}</span></label>{{end}}</div></fieldset>
+          <div class="seg">{{range $d.APIs}}<label><input type="radio" name="api" value="{{.ID}}"{{if eq .ID $e.API}} checked{{end}}><span>{{.Name}}</span></label>{{end}}</div>
+          <p class="hint">The API its models speak. A model that speaks another one says so in the list below.</p></fieldset>
         <label class="field"><span class="label">Base URL</span>
           <input type="url" name="base_url" value="{{$e.BaseURL}}" placeholder="https://api.example.com/v1" required pattern="https://.*" autocomplete="off" spellcheck="false">
-          <p class="hint">The address the API's endpoints are under. Pasting the full <code>…/v1/responses</code> works too.</p></label>
+          <p class="hint">The address the API's endpoints are under. Pasting the full <code>…/v1/responses</code> or <code>…/v1/messages</code> works too.</p></label>
         <label class="field"><span class="label">API key</span>
           <input type="password" name="key" placeholder="{{if $e.Name}}Leave empty to keep the saved key{{else}}sk-…{{end}}" autocomplete="off"{{if not $e.Name}} required{{end}}></label>
         <label class="field"><span class="label">Models</span>
-          <textarea name="models" rows="3" placeholder="qwen3.8-27b" required autocomplete="off" spellcheck="false" class="mono">{{join $e.Models "\n"}}</textarea>
-          <p class="hint">The model IDs it serves, one per line. The first is the default.</p></label>
+          <textarea name="models" rows="3" placeholder="qwen3.8-27b" required autocomplete="off" spellcheck="false" class="mono">{{join $d.EditModels "\n"}}</textarea>
+          <p class="hint">The model IDs it serves, one per line. The first is the default. Put <code>responses</code>, <code>completions</code> or <code>messages</code> after an ID whose model speaks a different API from the one above, like <code>claude-sonnet-4-6 messages</code>.</p></label>
         <fieldset class="field"><legend>The models</legend>
           <label class="inline"><input type="checkbox" name="images" value="1"{{if $e.Images}} checked{{end}}> take images</label>
           <label class="inline"><input type="checkbox" name="reasoning" value="1"{{if $e.Reasoning}} checked{{end}}> reason, so the Thinking setting applies</label>

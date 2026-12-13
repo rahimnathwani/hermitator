@@ -125,10 +125,59 @@ func ProviderKeyEnv(name string) string {
 	return "HERMITATOR_PROVIDER_" + strings.ToUpper(strings.ReplaceAll(name, "-", "_")) + "_KEY"
 }
 
+// ProviderAPI is an API a user's provider can speak. Tag is the word
+// that follows a model's ID in the provider form when that model speaks
+// it and the provider's other models do not.
+type ProviderAPI struct{ ID, Name, Tag string }
+
 // ProviderAPIs are the APIs a user's provider can speak.
-var ProviderAPIs = []struct{ ID, Name string }{
-	{store.APIResponses, "Responses"},
-	{store.APICompletions, "Chat Completions"},
+var ProviderAPIs = []ProviderAPI{
+	{store.APIResponses, "Responses", "responses"},
+	{store.APICompletions, "Chat Completions", "completions"},
+	{store.APIMessages, "Messages", "messages"},
+}
+
+func apiByTag(word string) (ProviderAPI, bool) {
+	i := slices.IndexFunc(ProviderAPIs, func(a ProviderAPI) bool { return strings.EqualFold(a.Tag, word) })
+	if i < 0 {
+		return ProviderAPI{}, false
+	}
+	return ProviderAPIs[i], true
+}
+
+// ModelLines are a provider's models as the form shows them: one per
+// line, each followed by its API's tag when it differs from the
+// provider's.
+func ModelLines(p *store.Provider) []string {
+	var out []string
+	for _, id := range p.Models {
+		line := id
+		if api := p.ModelAPI(id); api != p.API {
+			for _, a := range ProviderAPIs {
+				if a.ID == api {
+					line += " " + a.Tag
+				}
+			}
+		}
+		out = append(out, line)
+	}
+	return out
+}
+
+// ModelBaseURL is the base URL pi is given for one of p's models. OpenAI's
+// clients add the endpoint to a base that ends in /v1; Anthropic's adds
+// /v1/messages to one that does not. A provider serving both, such as
+// https://api.example.com/v1, so has its Messages models under
+// https://api.example.com.
+func ModelBaseURL(p *store.Provider, id string) string {
+	base := p.BaseURL
+	switch {
+	case p.ModelAPI(id) == store.APIMessages:
+		return strings.TrimSuffix(base, "/v1")
+	case p.API == store.APIMessages && !strings.HasSuffix(base, "/v1"):
+		return base + "/v1"
+	}
+	return base
 }
 
 // Provider is a pi provider an agent can choose: one of hermitator's or
@@ -158,7 +207,7 @@ func CleanProvider(p *store.Provider) error {
 	if !providerNameRE.MatchString(p.Name) {
 		return fmt.Errorf("a provider's name is up to 30 lowercase letters, digits and dashes, starting with a letter, like explabs")
 	}
-	if !slices.ContainsFunc(ProviderAPIs, func(a struct{ ID, Name string }) bool { return a.ID == p.API }) {
+	if !slices.ContainsFunc(ProviderAPIs, func(a ProviderAPI) bool { return a.ID == p.API }) {
 		return fmt.Errorf("choose the API the provider speaks")
 	}
 	u, err := url.Parse(strings.TrimSpace(p.BaseURL))
@@ -167,16 +216,35 @@ func CleanProvider(p *store.Provider) error {
 	}
 	// People paste the endpoint from the provider's docs; pi adds that part.
 	path := strings.TrimRight(u.Path, "/")
-	for _, endpoint := range []string{"/responses", "/chat/completions"} {
+	for _, endpoint := range []string{"/responses", "/chat/completions", "/messages"} {
 		path = strings.TrimSuffix(path, endpoint)
 	}
 	u.Path, u.RawPath = path, ""
 	p.BaseURL = u.String()
-	models := strings.FieldsFunc(strings.Join(p.Models, " "), func(r rune) bool { return r == ',' || r == ' ' || r == '\n' || r == '\r' || r == '\t' })
+	// IDs are separated by lines, commas or spaces; an API's tag after an
+	// ID says that model speaks that API.
+	words := strings.FieldsFunc(strings.Join(p.Models, " "), func(r rune) bool { return r == ',' || r == ' ' || r == '\n' || r == '\r' || r == '\t' })
 	p.Models = nil
-	for _, id := range models {
-		if !slices.Contains(p.Models, id) {
-			p.Models = append(p.Models, id)
+	apis := map[string]string{}
+	for _, w := range words {
+		if a, ok := apiByTag(w); ok {
+			if len(p.Models) == 0 {
+				return fmt.Errorf("%s goes after the ID of the model that speaks that API, like claude-sonnet-4-6 messages", a.Tag)
+			}
+			apis[p.Models[len(p.Models)-1]] = a.ID
+			continue
+		}
+		if !slices.Contains(p.Models, w) {
+			p.Models = append(p.Models, w)
+		}
+	}
+	p.ModelAPIs = nil
+	for id, api := range apis {
+		if api != p.API {
+			if p.ModelAPIs == nil {
+				p.ModelAPIs = map[string]string{}
+			}
+			p.ModelAPIs[id] = api
 		}
 	}
 	if len(p.Models) == 0 || len(p.Models) > 50 || slices.ContainsFunc(p.Models, func(id string) bool { return len(id) > 200 }) {

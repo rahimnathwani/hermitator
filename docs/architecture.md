@@ -591,7 +591,11 @@ that, and once after, the owner is told on WhatsApp (a `notices` row makes
 each warning go once).
 
 A user's own provider is any endpoint that speaks OpenAI's Responses or
-Chat Completions API. pi reads it from `models.json` as `custom-<name>`,
+Chat Completions API or Anthropic's Messages API. Some services serve
+Claude only on Anthropic's API and other models only on OpenAI's, so a
+model can name an API other than its provider's; `models.json` then gives
+that model its own `api` and `baseUrl`, the latter without the `/v1` that
+OpenAI's clients expect and Anthropic's adds itself. pi reads it from `models.json` as `custom-<name>`,
 so it cannot collide with a provider pi has built in. That file holds
 the base URL, the models and the name of the key's variable, never the
 key, so it is not scrubbed or redacted. The guest merges it into the file

@@ -93,6 +93,8 @@ func (v *Vault) ownProviders(ctx context.Context, userID string, c *Credentials)
 func piModelsFile(providers []*store.Provider) turn.File {
 	type model struct {
 		ID            string   `json:"id"`
+		API           string   `json:"api,omitempty"`
+		BaseURL       string   `json:"baseUrl,omitempty"`
 		Reasoning     bool     `json:"reasoning,omitempty"`
 		Input         []string `json:"input,omitempty"`
 		ContextWindow int      `json:"contextWindow,omitempty"`
@@ -110,6 +112,12 @@ func piModelsFile(providers []*store.Provider) turn.File {
 		e := provider{BaseURL: p.BaseURL, API: p.API, APIKey: "$" + catalog.ProviderKeyEnv(p.Name)}
 		for _, id := range p.Models {
 			md := model{ID: id, Reasoning: p.Reasoning, ContextWindow: p.ContextWindow}
+			if api := p.ModelAPI(id); api != p.API {
+				md.API = api
+			}
+			if base := catalog.ModelBaseURL(p, id); base != p.BaseURL {
+				md.BaseURL = base
+			}
 			if p.Images {
 				md.Input = []string{"text", "image"}
 			}

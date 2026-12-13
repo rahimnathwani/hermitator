@@ -2,6 +2,7 @@ package vault
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -74,5 +75,29 @@ func TestOpenCodeGoKey(t *testing.T) {
 	}
 	if s := e.v.egressSecrets(ctx, u)[i]; !slices.Equal(s.Hosts, []string{"opencode.ai"}) || !strings.HasPrefix(s.Placeholder, "sk-") {
 		t.Fatalf("egress secret = %+v", s)
+	}
+}
+
+func TestModelsFileGivesAModelItsOwnAPI(t *testing.T) {
+	p := &store.Provider{Name: "commandcode", API: store.APIResponses, BaseURL: "https://api.commandcode.ai/provider/v1",
+		Models: []string{"kimi-k3", "claude-sonnet-4-6"}, ModelAPIs: map[string]string{"claude-sonnet-4-6": store.APIMessages}}
+	var doc struct {
+		Providers map[string]struct {
+			BaseURL, API string
+			Models       []struct{ ID, API, BaseURL string }
+		}
+	}
+	if err := json.Unmarshal([]byte(piModelsFile([]*store.Provider{p}).Content), &doc); err != nil {
+		t.Fatal(err)
+	}
+	e := doc.Providers["custom-commandcode"]
+	if e.API != store.APIResponses || e.BaseURL != "https://api.commandcode.ai/provider/v1" || len(e.Models) != 2 {
+		t.Fatalf("provider = %+v", e)
+	}
+	if m := e.Models[0]; m.API != "" || m.BaseURL != "" {
+		t.Fatalf("kimi-k3 should use the provider's API and URL: %+v", m)
+	}
+	if m := e.Models[1]; m.API != store.APIMessages || m.BaseURL != "https://api.commandcode.ai/provider" {
+		t.Fatalf("claude-sonnet-4-6 = %+v", m)
 	}
 }

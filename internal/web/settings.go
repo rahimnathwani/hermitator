@@ -73,6 +73,7 @@ func (s *Server) settingsPage(w http.ResponseWriter, r *http.Request, v *viewer)
 		"HasAgents":   len(agents) > 0,
 		"Providers":   s.providerViews(ctx, v.User.ID, times),
 		"Edit":        editProvider,
+		"EditModels":  catalog.ModelLines(editProvider),
 		"APIs":        catalog.ProviderAPIs,
 	})
 }

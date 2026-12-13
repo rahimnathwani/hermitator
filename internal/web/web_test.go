@@ -1014,3 +1014,23 @@ func TestRestartButton(t *testing.T) {
 		t.Fatalf("state after Restart = %s", ag.State)
 	}
 }
+
+func TestOwnProviderWithModelsOnAnotherAPI(t *testing.T) {
+	f := setup(t)
+	alice := f.login(t, "alice@example.com")
+	alice.post("/settings/providers", url.Values{"name": {"commandcode"}, "api": {"openai-responses"},
+		"base_url": {"https://api.commandcode.ai/provider/v1"}, "models": {"kimi-k3\r\nclaude-sonnet-4-6 messages"}, "key": {"cmd-key"}})
+	p, err := f.store.Provider(context.Background(), f.users["alice@example.com"].ID, "commandcode")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(p.Models, " ") != "kimi-k3 claude-sonnet-4-6" || p.ModelAPI("claude-sonnet-4-6") != "anthropic-messages" || p.ModelAPI("kimi-k3") != "openai-responses" {
+		t.Fatalf("saved %q %v", p.Models, p.ModelAPIs)
+	}
+	if _, settings := alice.get("/settings"); !strings.Contains(settings, "kimi-k3, claude-sonnet-4-6 messages") {
+		t.Fatal("the list does not show which model speaks Messages")
+	}
+	if _, edit := alice.get("/settings?provider=commandcode"); !strings.Contains(edit, "kimi-k3\nclaude-sonnet-4-6 messages</textarea>") {
+		t.Fatal("the edit form drops the model's API")
+	}
+}

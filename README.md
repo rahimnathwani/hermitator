@@ -37,7 +37,7 @@ keep hundreds of them.
   expires. pi runs with a ChatGPT subscription (through OpenAI's
   device-code login, done from the panel), an OpenCode Go subscription, a
   DeepSeek key, an OpenRouter key, or any provider you add that speaks
-  OpenAI's Responses or Chat Completions API.
+  OpenAI's Responses or Chat Completions API or Anthropic's Messages API.
 - **WhatsApp as the interface.** hermitator links to a WhatsApp number the
   way WhatsApp Web does: ideally one that belongs to your agents, so you
   message them like a contact, though it can share your own too. Each chat

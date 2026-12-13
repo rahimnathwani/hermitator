@@ -16,9 +16,11 @@ import (
 // providerView is one of a user's own providers on the Settings page.
 type providerView struct {
 	*store.Provider
-	ID       string // pi's name for it, which agents store
-	APIName  string
-	KeySaved time.Time
+	ID      string // pi's name for it, which agents store
+	APIName string
+	// ModelLines are its models, each tagged with its API when it differs.
+	ModelLines []string
+	KeySaved   time.Time
 }
 
 func (s *Server) providerViews(ctx context.Context, userID string, times map[string]time.Time) []providerView {
@@ -26,7 +28,7 @@ func (s *Server) providerViews(ctx context.Context, userID string, times map[str
 	var out []providerView
 	for _, p := range own {
 		out = append(out, providerView{Provider: p, ID: catalog.CustomProvider(p.Name), APIName: apiName(p.API),
-			KeySaved: times[store.SecretProviderPrefix+p.Name]})
+			ModelLines: catalog.ModelLines(p), KeySaved: times[store.SecretProviderPrefix+p.Name]})
 	}
 	return out
 }
