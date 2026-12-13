@@ -13,6 +13,7 @@ const (
 	SecretAgyToken      = "agy_oauth_token"
 	SecretDeepSeekKey   = "deepseek_api_key"
 	SecretOpenRouterKey = "openrouter_api_key"
+	SecretOpenCodeGoKey = "opencode_go_api_key"
 	SecretGitHubToken   = "github_token"
 	// SecretEnvPrefix starts the names of secrets the user defines, which
 	// agents get as environment variables: "env:STRIPE_KEY".

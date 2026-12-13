@@ -69,7 +69,7 @@ echo '{"id":"turn","type":"response","command":"prompt","success":false,"error":
 	}
 	b, _ := os.ReadFile(logFile)
 	seen = strings.TrimSpace(string(b))
-	if seen != "deepseek\nopenai-codex\nopenrouter" {
+	if seen != "deepseek\nopenai-codex\nopencode-go\nopenrouter" {
 		t.Fatalf("providers tried: %q", seen)
 	}
 

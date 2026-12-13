@@ -16,10 +16,11 @@ import (
 
 // secretFields are the credentials users paste in.
 var secretFields = map[string]string{
-	"claude":     store.SecretClaudeToken,
-	"agy":        store.SecretAgyToken, // removed here, set only by signing in
-	"deepseek":   store.SecretDeepSeekKey,
-	"openrouter": store.SecretOpenRouterKey,
+	"claude":      store.SecretClaudeToken,
+	"agy":         store.SecretAgyToken, // removed here, set only by signing in
+	"deepseek":    store.SecretDeepSeekKey,
+	"openrouter":  store.SecretOpenRouterKey,
+	"opencode-go": store.SecretOpenCodeGoKey,
 }
 
 func (s *Server) settingsPage(w http.ResponseWriter, r *http.Request, v *viewer) {
@@ -66,6 +67,7 @@ func (s *Server) settingsPage(w http.ResponseWriter, r *http.Request, v *viewer)
 		"Agy":         times[store.SecretAgyToken],
 		"DeepSeek":    times[store.SecretDeepSeekKey],
 		"OpenRouter":  times[store.SecretOpenRouterKey],
+		"OpenCodeGo":  times[store.SecretOpenCodeGoKey],
 		"Codex":       s.Vault.HasPiProvider(ctx, v.User.ID, catalog.ProviderCodex),
 		"CodexSince":  times[store.SecretPiAuth],
 		"HasAgents":   len(agents) > 0,

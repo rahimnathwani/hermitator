@@ -554,7 +554,7 @@ answered.
 | Claude subscription | `claude setup-token`, run inside a sandbox from the panel, or pasted in | `CLAUDE_CODE_OAUTH_TOKEN` |
 | ChatGPT subscription | Device-code login, run inside a sandbox by pi's own code | `~/.pi/agent/auth.json`, synced back when pi refreshes it |
 | Google account, for Antigravity | `agy acp --login`, run inside a sandbox from the panel (`internal/guestfiles/agy-login.py`) | `~/.gemini/antigravity-cli/antigravity-oauth-token`, synced back when agy refreshes it; not offered with the egress proxy on, which cannot yet stand in for it |
-| DeepSeek, OpenRouter | Pasted into the panel | `DEEPSEEK_API_KEY`, `OPENROUTER_API_KEY` |
+| DeepSeek, OpenRouter, OpenCode Go | Pasted into the panel | `DEEPSEEK_API_KEY`, `OPENROUTER_API_KEY`, `OPENCODE_API_KEY` |
 | The user's own providers | Base URL, API, models and key entered in the panel | `HERMITATOR_PROVIDER_<NAME>_KEY`, named by the provider's entry in `~/.pi/agent/models.json` |
 | GitHub | `gh auth token` or a fine-grained token, checked against GitHub when saved | `GH_TOKEN` and `GITHUB_TOKEN`, plus a git credential helper set through `GIT_CONFIG_*`, so git over https uses it without it touching the disk |
 | The user's own secrets | Name and value in the panel | An environment variable of that name; the agent's instructions list the names |

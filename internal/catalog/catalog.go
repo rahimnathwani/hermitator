@@ -32,6 +32,7 @@ var (
 	PiModels = map[string][]string{
 		ProviderCodex:      {"gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna", "gpt-6-astra", "gpt-5.6-terra", "gpt-5.6-sol", "gpt-5.6-luna", "gpt-5.5"},
 		ProviderDeepSeek:   {"deepseek-v4-pro", "deepseek-flash"},
+		ProviderOpenCodeGo: {"kimi-k3.1-pro", "glm-5.4", "qwen4-max", "deepseek-v4-pro", "mimo-v2.6-pro", "gpt-6-luna", "gemini-4-argon"},
 		ProviderOpenRouter: {"~anthropic/claude-sonnet-latest", "~anthropic/claude-opus-latest", "~openai/gpt-sol-latest", "~google/gemini-pro-latest", "~deepseek/deepseek-pro-latest", "~moonshotai/kimi-latest", "~z-ai/glm-latest"},
 	}
 )
@@ -89,6 +90,7 @@ const (
 	ProviderCodex      = "openai-codex"
 	ProviderDeepSeek   = "deepseek"
 	ProviderOpenRouter = "openrouter"
+	ProviderOpenCodeGo = "opencode-go"
 )
 
 // PiProviders lists the pi providers offered in the UI, with their
@@ -97,6 +99,7 @@ var PiProviders = []Provider{
 	{ID: ProviderCodex, Name: "ChatGPT subscription (Codex)", Short: "ChatGPT", DefaultModel: harness.DefaultModels[ProviderCodex]},
 	{ID: ProviderDeepSeek, Name: "DeepSeek API", Short: "DeepSeek", DefaultModel: harness.DefaultModels[ProviderDeepSeek]},
 	{ID: ProviderOpenRouter, Name: "OpenRouter API", Short: "OpenRouter", DefaultModel: harness.DefaultModels[ProviderOpenRouter]},
+	{ID: ProviderOpenCodeGo, Name: "OpenCode Go subscription", Short: "OpenCode Go", DefaultModel: harness.DefaultModels[ProviderOpenCodeGo]},
 }
 
 // ProviderOrDefault is the pi provider an agent uses: its own, or ChatGPT.

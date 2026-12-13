@@ -56,11 +56,15 @@ func (v *Vault) For(ctx context.Context, a *store.Agent) (Credentials, string) {
 		}
 		deepseek := v.Secret(ctx, a.UserID, store.SecretDeepSeekKey)
 		openrouter := v.Secret(ctx, a.UserID, store.SecretOpenRouterKey)
+		opencodeGo := v.Secret(ctx, a.UserID, store.SecretOpenCodeGoKey)
 		if deepseek != "" {
 			c.Env["DEEPSEEK_API_KEY"] = deepseek
 		}
 		if openrouter != "" {
 			c.Env["OPENROUTER_API_KEY"] = openrouter
+		}
+		if opencodeGo != "" {
+			c.Env["OPENCODE_API_KEY"] = opencodeGo
 		}
 		own := v.ownProviders(ctx, a.UserID, &c)
 		if name, ok := catalog.CustomName(a.PiProvider); ok {
@@ -83,6 +87,10 @@ func (v *Vault) For(ctx context.Context, a *store.Agent) (Credentials, string) {
 		case catalog.ProviderOpenRouter:
 			if openrouter == "" {
 				return c, "This agent uses pi with OpenRouter, but no OpenRouter API key is set. Add one at " + settings
+			}
+		case catalog.ProviderOpenCodeGo:
+			if opencodeGo == "" {
+				return c, "This agent uses pi with OpenCode Go, but no OpenCode Go API key is set. Add one at " + settings
 			}
 		}
 	}

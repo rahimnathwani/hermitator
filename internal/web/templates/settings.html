@@ -164,6 +164,31 @@
     </div>
   </div>
 
+  <div class="setting" id="opencode-go">
+    <div class="about">
+      <h3>OpenCode Go {{if $d.OpenCodeGo.IsZero}}<span class="badge">Not set</span>{{else}}<span class="badge ok">Saved {{ago $d.OpenCodeGo}}</span>{{end}}</h3>
+      <p>An API key from your opencode.ai account, for pi agents on its OpenCode Go subscription: open models such as Kimi, GLM, Qwen and DeepSeek for a flat monthly fee.</p>
+    </div>
+    <div class="control">
+      <div class="form-row">
+      <form method="post" action="/settings/secret" class="inline-form">
+        <input type="hidden" name="field" value="opencode-go">
+        <input type="password" name="value" placeholder="sk-…" autocomplete="off" aria-label="OpenCode Go API key">
+        <button>{{if $d.OpenCodeGo.IsZero}}Save{{else}}Replace{{end}}</button>
+      </form>
+      {{if not $d.OpenCodeGo.IsZero}}
+      <form method="post" action="/settings/secret" data-confirm="Remove key" data-confirm-title="Remove your OpenCode Go key?">
+        <input type="hidden" name="field" value="opencode-go"><input type="hidden" name="remove" value="1">
+        <template data-confirm-body>
+          <p>{{with (index $d.Uses "opencode-go")}}{{join . ", "}} cannot answer{{else}}No agent uses it right now, but pi agents on OpenCode Go cannot run{{end}} until you save a key again.</p>
+        </template>
+        <button class="danger icon-only" title="Remove key" aria-label="Remove key">{{icon "trash"}}</button>
+      </form>
+      {{end}}
+      </div>
+    </div>
+  </div>
+
   <div class="setting" id="providers">
     <div class="about">
       <h3>Your own providers</h3>

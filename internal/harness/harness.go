@@ -28,6 +28,7 @@ var DefaultModels = map[string]string{
 	"openai-codex": "gpt-5.6-terra",
 	"deepseek":     "deepseek-v4-pro",
 	"openrouter":   "~anthropic/claude-sonnet-latest",
+	"opencode-go":  "kimi-k3.1-pro",
 }
 
 // Run executes one turn and reports it through emit. It returns an error

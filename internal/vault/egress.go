@@ -28,6 +28,7 @@ var builtinCredentials = []builtinCredential{
 	{store.SecretClaudeToken, []string{"CLAUDE_CODE_OAUTH_TOKEN"}, "sk-ant-oat01-", []string{"api.anthropic.com"}},
 	{store.SecretDeepSeekKey, []string{"DEEPSEEK_API_KEY"}, "sk-", []string{"api.deepseek.com"}},
 	{store.SecretOpenRouterKey, []string{"OPENROUTER_API_KEY"}, "sk-or-v1-", []string{"openrouter.ai"}},
+	{store.SecretOpenCodeGoKey, []string{"OPENCODE_API_KEY"}, "sk-", []string{"opencode.ai"}},
 	{store.SecretGitHubToken, []string{"GH_TOKEN", "GITHUB_TOKEN"}, "gho_", []string{"github.com", "api.github.com", "uploads.github.com", "codeload.github.com"}},
 }
 

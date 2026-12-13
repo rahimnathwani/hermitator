@@ -35,9 +35,9 @@ keep hundreds of them.
   `claude setup-token`, which the panel can make for you, from your phone,
   by running it in a sandbox; you hear on WhatsApp a month before it
   expires. pi runs with a ChatGPT subscription (through OpenAI's
-  device-code login, done from the panel), a DeepSeek key, an OpenRouter
-  key, or any provider you add that speaks OpenAI's Responses or Chat
-  Completions API.
+  device-code login, done from the panel), an OpenCode Go subscription, a
+  DeepSeek key, an OpenRouter key, or any provider you add that speaks
+  OpenAI's Responses or Chat Completions API.
 - **WhatsApp as the interface.** hermitator links to a WhatsApp number the
   way WhatsApp Web does: ideally one that belongs to your agents, so you
   message them like a contact, though it can share your own too. Each chat
