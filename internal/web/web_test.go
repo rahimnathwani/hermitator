@@ -1034,3 +1034,37 @@ func TestOwnProviderWithModelsOnAnotherAPI(t *testing.T) {
 		t.Fatal("the edit form drops the model's API")
 	}
 }
+
+func TestExtraModels(t *testing.T) {
+	f := setup(t)
+	alice := f.login(t, "alice@example.com")
+	// pi in new agents' image lists three DeepSeek models, one newer than
+	// hermitator's shortcuts.
+	data := filepath.Join(f.images, "universal-test", "rootfs",
+		"usr/lib/node_modules/@earendil-works/pi-coding-agent/node_modules/@earendil-works/pi-ai/dist/providers/data")
+	os.MkdirAll(data, 0o755)
+	os.WriteFile(filepath.Join(data, "deepseek.json"), []byte(`{"openai-completions": {"chat:deepseek-v4-pro": {"id": "deepseek-v4-pro"},
+		"chat:deepseek-flash": {"id": "deepseek-flash"}, "chat:deepseek-v5": {"id": "deepseek-v5"}}}`), 0o644)
+
+	alice.post("/settings/extra-models", url.Values{"provider": {"deepseek"}, "models": {"deepseek-v5.1 messages\r\n"}})
+	_, settings := alice.get("/settings")
+	for _, want := range []string{"deepseek-v5.1 messages</textarea>", "· 1 added", "image lists 3)"} {
+		if !strings.Contains(settings, want) {
+			t.Fatalf("settings lack %q", want)
+		}
+	}
+	_, form := alice.get("/agents/new")
+	for _, want := range []string{`name="model:pi-deepseek" value="deepseek-v5"`, `name="model:pi-deepseek" value="deepseek-v5.1"`} {
+		if !strings.Contains(form, want) {
+			t.Fatalf("agent form lacks %q", want)
+		}
+	}
+	if code, _ := alice.post("/settings/extra-models", url.Values{"provider": {"custom-x"}, "models": {"m"}}); code == http.StatusOK {
+		t.Fatal("saved models for a provider that is not hermitator's")
+	}
+	// An empty box removes them.
+	alice.post("/settings/extra-models", url.Values{"provider": {"deepseek"}, "models": {""}})
+	if e, _ := f.store.AllExtraModels(context.Background(), f.users["alice@example.com"].ID); len(e) != 0 {
+		t.Fatalf("left %v", e)
+	}
+}

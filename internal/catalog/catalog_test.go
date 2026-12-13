@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -68,5 +69,41 @@ func TestModelAPIs(t *testing.T) {
 	}
 	if ModelBaseURL(q, "claude-haiku-5-5") != "https://llm.example.com/anthropic" || ModelBaseURL(q, "gpt-6-luna") != "https://llm.example.com/anthropic/v1" {
 		t.Fatalf("base URLs %q %q", ModelBaseURL(q, "claude-haiku-5-5"), ModelBaseURL(q, "gpt-6-luna"))
+	}
+}
+
+func TestPiChoices(t *testing.T) {
+	// A short catalogue is offered whole, newest first, with what the
+	// owner added; it replaces the shortcuts, so a new model shows up.
+	got, all := PiChoices(ProviderCodex, []string{"gpt-6.1-sol", "gpt-6.2-sol", "gpt-6-luna"}, []string{"gpt-7-sol"})
+	if strings.Join(got, " ") != "gpt-6.2-sol gpt-6.1-sol gpt-6-luna gpt-7-sol" || len(all) != 4 {
+		t.Fatalf("short = %q, all %q", got, all)
+	}
+	// A long one keeps to the shortcuts pi lists; the rest can be typed.
+	long := []string{"kimi-k3.1-pro", "qwen4-max"}
+	for i := range smallCatalog {
+		long = append(long, fmt.Sprintf("m%d", i))
+	}
+	got, all = PiChoices(ProviderOpenCodeGo, long, nil)
+	if strings.Join(got, " ") != "kimi-k3.1-pro qwen4-max" || len(all) != len(long) {
+		t.Fatalf("long = %q, all %d", got, len(all))
+	}
+	// An image whose catalogue cannot be read gets the shortcuts as they are.
+	if got, _ := PiChoices(ProviderDeepSeek, nil, nil); strings.Join(got, " ") != strings.Join(PiModels[ProviderDeepSeek], " ") {
+		t.Fatalf("unread = %q", got)
+	}
+}
+
+func TestParseModelsForABuiltInProvider(t *testing.T) {
+	// With no API of the provider's own, every tag is kept.
+	models, apis, err := ParseModels("new-a messages\nnew-b, new-c completions", "")
+	if err != nil || strings.Join(models, " ") != "new-a new-b new-c" || apis["new-a"] != store.APIMessages || apis["new-c"] != store.APICompletions || len(apis) != 2 {
+		t.Fatalf("parsed %q %v %v", models, apis, err)
+	}
+	if got := strings.Join(Lines(models, apis), "|"); got != "new-a messages|new-b|new-c completions" {
+		t.Fatalf("lines = %q", got)
+	}
+	if models, _, err := ParseModels(" \n ", ""); err != nil || models != nil {
+		t.Fatalf("empty = %q %v", models, err)
 	}
 }

@@ -143,8 +143,11 @@ func writeFiles(files []turn.File) (map[string]string, error) {
 
 // mergePiModels puts the host's providers into the models.json at path.
 // Providers the agent added itself stay; the host's from an earlier turn
-// are replaced, so one removed in the panel goes. A file that is not plain
-// JSON (pi allows comments) is kept beside it as models.json.bak.
+// are replaced, so one removed in the panel goes. The host's are its
+// users' own ("custom-…") and the entries for its built-in providers,
+// where it adds models pi does not list yet: an agent's own changes to
+// those go too. A file that is not plain JSON (pi allows comments) is
+// kept beside it as models.json.bak.
 func mergePiModels(path, ours string) string {
 	var in struct {
 		Providers map[string]json.RawMessage `json:"providers"`
@@ -170,7 +173,7 @@ func mergePiModels(path, ours string) string {
 		providers = map[string]json.RawMessage{}
 	}
 	for name := range providers {
-		if strings.HasPrefix(name, turn.CustomProviderPrefix) {
+		if _, builtin := DefaultModels[name]; builtin || strings.HasPrefix(name, turn.CustomProviderPrefix) {
 			delete(providers, name)
 		}
 	}

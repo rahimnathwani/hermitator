@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/rahimnathwani/hermitator/internal/catalog"
@@ -19,10 +20,17 @@ import (
 // DeepSeek's does.
 
 // Providers lists the pi providers a user can choose, theirs last.
-func (v *Vault) Providers(ctx context.Context, userID string) []catalog.Provider {
+// known gives the models pi lists for one of hermitator's providers in the
+// image the choice is for (see catalog.PiChoices).
+func (v *Vault) Providers(ctx context.Context, userID string, known func(provider string) []string) []catalog.Provider {
+	extra, _ := v.store.AllExtraModels(ctx, userID)
 	var out []catalog.Provider
 	for _, p := range catalog.PiProviders {
-		p.Models = catalog.PiModels[p.ID]
+		var mine []string
+		if e := extra[p.ID]; e != nil {
+			mine = e.Models
+		}
+		p.Models, p.All = catalog.PiChoices(p.ID, known(p.ID), mine)
 		out = append(out, p)
 	}
 	own, _ := v.store.Providers(ctx, userID)
@@ -30,6 +38,19 @@ func (v *Vault) Providers(ctx context.Context, userID string) []catalog.Provider
 		out = append(out, catalog.OwnProvider(p))
 	}
 	return out
+}
+
+// SaveExtraModels replaces the models a user added to one of hermitator's
+// pi providers, from a Models box; an empty one removes them.
+func (v *Vault) SaveExtraModels(ctx context.Context, userID, provider, text string) error {
+	if !slices.ContainsFunc(catalog.PiProviders, func(p catalog.Provider) bool { return p.ID == provider }) {
+		return fmt.Errorf("no such provider")
+	}
+	models, apis, err := catalog.ParseModels(text, "")
+	if err != nil {
+		return err
+	}
+	return v.store.PutExtraModels(ctx, &store.ExtraModels{UserID: userID, Provider: provider, Models: models, ModelAPIs: apis})
 }
 
 // SaveProvider adds or replaces one of a user's providers. An empty key
@@ -71,7 +92,9 @@ func (v *Vault) DeleteProvider(ctx context.Context, userID, name string) error {
 
 // ownProviders adds the user's providers that have a key to a pi turn's
 // credentials: the keys to its environment, and their entries to pi's
-// models.json.
+// models.json, with the models they added to hermitator's providers. The
+// file goes with every pi turn, so removing the last of either reaches
+// the sandbox too.
 func (v *Vault) ownProviders(ctx context.Context, userID string, c *Credentials) []*store.Provider {
 	all, _ := v.store.Providers(ctx, userID)
 	var keyed []*store.Provider
@@ -81,16 +104,19 @@ func (v *Vault) ownProviders(ctx context.Context, userID string, c *Credentials)
 			keyed = append(keyed, p)
 		}
 	}
-	if len(keyed) > 0 {
-		c.Files = append(c.Files, piModelsFile(keyed))
-	}
+	extra, _ := v.store.AllExtraModels(ctx, userID)
+	c.Files = append(c.Files, piModelsFile(keyed, extra))
 	return keyed
 }
 
 // piModelsFile describes providers the way pi's models.json does. The
 // guest merges it into the file already there, so providers the agent
 // added itself are kept.
-func piModelsFile(providers []*store.Provider) turn.File {
+//
+// A model added to one of hermitator's providers goes under pi's own name
+// for it, with no base URL: pi takes it, and anything else unset, from a
+// model it lists there on the same API.
+func piModelsFile(providers []*store.Provider, extra map[string]*store.ExtraModels) turn.File {
 	type model struct {
 		ID            string   `json:"id"`
 		API           string   `json:"api,omitempty"`
@@ -100,9 +126,9 @@ func piModelsFile(providers []*store.Provider) turn.File {
 		ContextWindow int      `json:"contextWindow,omitempty"`
 	}
 	type provider struct {
-		BaseURL string  `json:"baseUrl"`
-		API     string  `json:"api"`
-		APIKey  string  `json:"apiKey"`
+		BaseURL string  `json:"baseUrl,omitempty"`
+		API     string  `json:"api,omitempty"`
+		APIKey  string  `json:"apiKey,omitempty"`
 		Models  []model `json:"models"`
 	}
 	doc := struct {
@@ -124,6 +150,15 @@ func piModelsFile(providers []*store.Provider) turn.File {
 			e.Models = append(e.Models, md)
 		}
 		doc.Providers[catalog.CustomProvider(p.Name)] = e
+	}
+	for id, x := range extra {
+		var e provider
+		for _, m := range x.Models {
+			// Models new enough that pi does not list them nearly all think;
+			// unset, pi would ignore the Thinking setting for them.
+			e.Models = append(e.Models, model{ID: m, API: x.ModelAPIs[m], Reasoning: true})
+		}
+		doc.Providers[id] = e
 	}
 	b, _ := json.MarshalIndent(doc, "", "  ")
 	return turn.File{Path: turn.PiModelsPath, Content: string(b)}

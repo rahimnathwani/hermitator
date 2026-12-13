@@ -91,3 +91,40 @@ func (s *Server) deleteProvider(w http.ResponseWriter, r *http.Request, v *viewe
 	s.audit(r, v, "provider.delete", name)
 	s.back(w, r, "/settings", "Removed "+name+" and its key.")
 }
+
+// extraView is the box for the models a user added to one of hermitator's
+// pi providers.
+type extraView struct {
+	ID, Short string
+	Lines     string
+	Added     int
+	// Known is how many models pi lists for it in new agents' image.
+	Known int
+}
+
+func (s *Server) extraViews(ctx context.Context, userID string) map[string]extraView {
+	extra, _ := s.Store.AllExtraModels(ctx, userID)
+	known := s.piKnown("")
+	out := map[string]extraView{}
+	for _, p := range catalog.PiProviders {
+		view := extraView{ID: p.ID, Short: p.Short, Known: len(known(p.ID))}
+		if e := extra[p.ID]; e != nil {
+			view.Lines, view.Added = strings.Join(catalog.Lines(e.Models, e.ModelAPIs), "\n"), len(e.Models)
+		}
+		out[p.ID] = view
+	}
+	return out
+}
+
+// saveExtraModels replaces the models a user added to one of hermitator's
+// pi providers.
+func (s *Server) saveExtraModels(w http.ResponseWriter, r *http.Request, v *viewer) {
+	provider := formValue(r, "provider")
+	if err := s.Vault.SaveExtraModels(r.Context(), v.User.ID, provider, r.FormValue("models")); err != nil {
+		s.back(w, r, "/settings", "Could not save them: "+err.Error()+".")
+		return
+	}
+	s.audit(r, v, "extra-models.set", provider)
+	s.setFlash(w, "Saved. Agents on "+catalog.ProviderName(provider)+" can use them from their next turn.")
+	http.Redirect(w, r, "/settings#"+provider, http.StatusSeeOther)
+}

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rahimnathwani/hermitator/internal/catalog"
 	"github.com/rahimnathwani/hermitator/internal/sandbox"
 	"github.com/rahimnathwani/hermitator/internal/store"
 )
@@ -73,7 +74,7 @@ var funcs = template.FuncMap{
 		}
 		return strconv.Itoa(mb) + " MB"
 	},
-	"provider": providerName,
+	"provider": catalog.ProviderName,
 	"initial": func(email string) string {
 		if email == "" {
 			return "?"

@@ -111,6 +111,7 @@
       {{else}}
       <p class="muted small">Create an agent first: the login runs inside its sandbox.</p>
       {{end}}
+      {{template "extra-models" (index $d.Extras "openai-codex")}}
     </div>
   </div>
 
@@ -136,6 +137,7 @@
       </form>
       {{end}}
       </div>
+      {{template "extra-models" (index $d.Extras "deepseek")}}
     </div>
   </div>
 
@@ -161,6 +163,7 @@
       </form>
       {{end}}
       </div>
+      {{template "extra-models" (index $d.Extras "openrouter")}}
     </div>
   </div>
 
@@ -186,6 +189,7 @@
       </form>
       {{end}}
       </div>
+      {{template "extra-models" (index $d.Extras "opencode-go")}}
     </div>
   </div>
 

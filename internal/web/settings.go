@@ -74,6 +74,7 @@ func (s *Server) settingsPage(w http.ResponseWriter, r *http.Request, v *viewer)
 		"Providers":   s.providerViews(ctx, v.User.ID, times),
 		"Edit":        editProvider,
 		"EditModels":  catalog.ModelLines(editProvider),
+		"Extras":      s.extraViews(ctx, v.User.ID),
 		"APIs":        catalog.ProviderAPIs,
 	})
 }

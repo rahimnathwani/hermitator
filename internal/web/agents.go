@@ -133,7 +133,7 @@ func (s *Server) newAgentPage(w http.ResponseWriter, r *http.Request, v *viewer)
 	agents, _ := s.Store.Agents(r.Context(), v.User.ID)
 	s.render(w, r, v, "new-agent.html", "New agent", "agents", map[string]any{
 		"Images":    s.Images.Families(),
-		"Fields":    newAgentFields(&store.Agent{Harness: store.HarnessClaude}, s.Vault.Providers(r.Context(), v.User.ID), s.ready(r.Context(), v.User.ID)),
+		"Fields":    newAgentFields(&store.Agent{Harness: store.HarnessClaude}, s.Vault.Providers(r.Context(), v.User.ID, s.piKnown("")), s.ready(r.Context(), v.User.ID)),
 		"CanCreate": len(agents) < v.User.MaxAgents,
 		"MaxAgents": v.User.MaxAgents,
 		"GitHub":    s.Vault.Secret(r.Context(), v.User.ID, store.SecretGitHubToken) != "",
@@ -162,7 +162,7 @@ func (s *Server) createAgent(w http.ResponseWriter, r *http.Request, v *viewer) 
 	a.Model, a.Effort = formModel(r, harness, a.PiProvider), formEffort(r, harness)
 	image := formValue(r, "image")
 	if image == "" {
-		image = "universal"
+		image = newAgentFamily
 	}
 	var cloneURL, dir string
 	if repo := formValue(r, "repo"); repo != "" {
@@ -245,7 +245,7 @@ func (s *Server) agentData(r *http.Request, a *store.Agent, tab string) map[stri
 		d["Turns"], _ = s.Store.Turns(ctx, a.ID, 30)
 		d["Tasks"] = s.taskViews(ctx, a)
 	case "settings":
-		d["Fields"] = newAgentFields(a, s.Vault.Providers(ctx, a.UserID), s.ready(ctx, a.UserID))
+		d["Fields"] = newAgentFields(a, s.Vault.Providers(ctx, a.UserID, s.piKnown(a.Image)), s.ready(ctx, a.UserID))
 		d["Memory"] = memoryChoice(a.MemoryMB)
 		if s.Agents.Previews() {
 			ps, _ := s.Store.Previews(ctx, a.ID)

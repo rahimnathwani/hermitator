@@ -351,3 +351,19 @@ func TestPiModelsKeepsAFileItCannotRead(t *testing.T) {
 		t.Fatalf("fresh = %s", got)
 	}
 }
+
+func TestPiModelsReplacesTheHostsEntries(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "models.json")
+	// An earlier turn left a user's provider and models added to
+	// OpenCode Go; the agent added ollama itself.
+	os.WriteFile(path, []byte(`{"providers":{"ollama":{"baseUrl":"http://localhost:11434/v1"},
+		"custom-gone":{"baseUrl":"https://gone.example.com/v1"},"opencode-go":{"models":[{"id":"removed-model"}]}}}`), 0o600)
+	got := mergePiModels(path, `{"providers":{}}`)
+	var doc struct{ Providers map[string]json.RawMessage }
+	if err := json.Unmarshal([]byte(got), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := doc.Providers["ollama"]; !ok || len(doc.Providers) != 1 {
+		t.Fatalf("merged = %s", got)
+	}
+}

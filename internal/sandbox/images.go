@@ -16,6 +16,8 @@ import (
 //	<Dir>/universal-20261017/ENV
 type Images struct {
 	Dir string
+
+	catalogs piCatalogs
 }
 
 // Current resolves a family name such as "universal" to its newest dated

@@ -115,3 +115,67 @@ func TestOwnProviderTurn(t *testing.T) {
 		t.Fatalf("reply after removal = %q", got.body)
 	}
 }
+
+// An OpenCode Go agent is offered the models pi in its image lists, and
+// models its owner added reach pi before pi lists them.
+func TestOpenCodeGoModelsFollowTheImage(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	chat := "self@s.whatsapp.net"
+	bin := filepath.Join(t.TempDir(), "pi")
+	os.WriteFile(bin, []byte(fakePi), 0o755)
+	t.Setenv("HERMITATOR_PI_BIN", bin)
+
+	data := filepath.Join(e.m.cfg.Images.Dir, "universal-test", "rootfs",
+		"usr/lib/node_modules/@earendil-works/pi-coding-agent/node_modules/@earendil-works/pi-ai/dist/providers/data")
+	os.MkdirAll(data, 0o755)
+	// More than the form offers as choices, so the shortcuts are.
+	models := map[string]map[string]string{}
+	for _, id := range []string{"kimi-k3.1-pro", "qwen4-max", "hy4", "m1", "m2", "m3", "m4", "m5", "m6", "m7", "m8", "m9", "m10"} {
+		models["chat:"+id] = map[string]string{"id": id}
+	}
+	b, _ := json.Marshal(map[string]any{"openai-completions": models})
+	os.WriteFile(filepath.Join(data, "opencode-go.json"), b, 0o644)
+	e.m.vault.PutSecret(ctx, e.user.ID, store.SecretOpenCodeGoKey, "sk-go")
+	if err := e.m.vault.SaveExtraModels(ctx, e.user.ID, catalog.ProviderOpenCodeGo, "brand-new-model messages"); err != nil {
+		t.Fatal(err)
+	}
+	ag, _ := e.st.Agent(ctx, e.agent.ID)
+	ag.Harness, ag.PiProvider = store.HarnessPi, catalog.ProviderOpenCodeGo
+	if err := e.m.UpdateAgent(ctx, ag); err != nil {
+		t.Fatal(err)
+	}
+	e.link(t, chat)
+
+	// Shortcuts pi in the image does not list (glm-5.4) are left out.
+	e.m.HandleMessage(ctx, e.msg(chat, "/model", true))
+	if got := e.rec.wait(t, "text"); !strings.Contains(got.body, "kimi-k3.1-pro, qwen4-max, brand-new-model, or any of the 11 other models pi lists for OpenCode Go") {
+		t.Fatalf("/model = %q", got.body)
+	}
+	e.m.HandleMessage(ctx, e.msg(chat, "/model hy4", true))
+	if got := e.rec.wait(t, "text"); strings.Contains(got.body, "do not recognise") {
+		t.Fatalf("a model pi lists was not recognised: %q", got.body)
+	}
+
+	e.m.HandleMessage(ctx, e.msg(chat, "hi", true))
+	e.rec.wait(t, "text")
+	spec, _ := e.m.Spec(ag)
+	raw, _ := os.ReadFile(filepath.Join(spec.Dir, "home", "pi-models"))
+	var doc struct {
+		Providers map[string]struct {
+			BaseURL string
+			Models  []struct {
+				ID, API   string
+				Reasoning bool
+			}
+		}
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("models.json: %v\n%s", err, raw)
+	}
+	// No base URL: pi takes one from a model it lists on the same API.
+	if p := doc.Providers["opencode-go"]; p.BaseURL != "" || len(p.Models) != 1 || p.Models[0].ID != "brand-new-model" ||
+		p.Models[0].API != "anthropic-messages" || !p.Models[0].Reasoning {
+		t.Fatalf("opencode-go = %+v\n%s", p, raw)
+	}
+}

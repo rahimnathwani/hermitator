@@ -155,6 +155,7 @@ func (s *Server) Handler() (http.Handler, error) {
 	tenant("GET /settings", s.settingsPage)
 	tenant("POST /settings/secret", s.saveSecret)
 	tenant("POST /settings/providers", s.saveProvider)
+	tenant("POST /settings/extra-models", s.saveExtraModels)
 	tenant("POST /settings/providers/delete", s.deleteProvider)
 	tenant("POST /settings/numbers", s.addNumber)
 	tenant("POST /settings/numbers/delete", s.deleteNumber)

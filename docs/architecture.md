@@ -14,7 +14,7 @@ One process on the host, `hermitator serve`, contains:
 | Messages | `internal/im` | What passes between the gateway and the orchestrator: incoming `Message`s and the `Messenger` that sends answers. Neither imports the other. |
 | Orchestrator | `internal/orchestrator` | Routes messages to agents, runs turns, delivers output, and suspends idle sandboxes. |
 | Vault | `internal/vault` | Users' encrypted secrets, and what a turn gets from them: environment, credential files, values to redact, egress placeholders. Refreshes ChatGPT tokens on the host. Never touches a sandbox. |
-| Catalog | `internal/catalog` | Models, effort levels and pi providers each harness accepts, and the rules for providers users add. No state. |
+| Catalog | `internal/catalog` | Models, effort levels and pi providers each harness accepts, how pi's own catalogue becomes the models offered, and the rules for providers users add. No state. |
 | Sandbox runtime | `internal/sandbox` | runsc, OverlayFS, network namespaces and nftables. |
 | Panel | `internal/web` | Server-rendered pages, server-sent events and the terminal WebSocket. |
 | Store | `internal/store` | SQLite in WAL mode. |
@@ -600,12 +600,29 @@ so it cannot collide with a provider pi has built in. That file holds
 the base URL, the models and the name of the key's variable, never the
 key, so it is not scrubbed or redacted. The guest merges it into the file
 already in the sandbox: entries the agent added itself stay, and
-`custom-` entries are replaced, so editing or removing a provider in the
-panel takes effect on the next turn. A file that is not plain JSON (pi
+`custom-` entries and hermitator's built-in providers' entries are
+replaced, so editing or removing a provider in the panel takes effect on
+the next turn. The file goes with every pi turn for that reason. A file that is not plain JSON (pi
 allows comments) is kept as `models.json.bak`. The first model listed is
 the default, which the host puts on the command line, since pi has none
 for an unknown provider. pi prices these models at nothing, so their
 turns do not count towards spending limits.
+
+The models offered for hermitator's own pi providers come from pi itself:
+the host reads pi-ai's catalogue files out of each image's rootfs
+(`sandbox.Images.PiModels`, kept per image since an exported image never
+changes), so an agent is offered what the pi in its own image can run,
+and a pi with new models brings them with a new image, without a
+hermitator release. A provider listing at most twelve is offered whole;
+a longer one (OpenRouter's hundreds) through the shortcuts in
+`catalog.PiModels` that its pi still lists, with the rest completed in
+the form and accepted by `/model` and `/once`. For the days before pi
+lists a new model, a user can add it to one of these providers in
+Settings, with the same API tags as their own providers' models. It goes
+into `models.json` under pi's own name for the provider with only its ID,
+its API if tagged, and `reasoning`; pi takes the base URL and the rest
+from a model it already lists there on that API, and prices it at
+nothing.
 
 ### Keeping credentials out (the egress proxy)
 

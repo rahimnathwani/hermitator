@@ -45,14 +45,7 @@ func scanProvider(row interface{ Scan(...any) error }) (*Provider, error) {
 		return nil, one(err)
 	}
 	p.Models = strings.Fields(models)
-	for _, pair := range strings.Fields(apis) {
-		if id, api, ok := strings.Cut(pair, "="); ok {
-			if p.ModelAPIs == nil {
-				p.ModelAPIs = map[string]string{}
-			}
-			p.ModelAPIs[id] = api
-		}
-	}
+	p.ModelAPIs = decodeModelAPIs(apis)
 	p.CreatedAt = parseTS(created)
 	return &p, nil
 }
@@ -66,19 +59,33 @@ func (s *Store) PutProvider(ctx context.Context, p *Provider) error {
 		INSERT INTO providers (`+providerColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (user_id, name) DO UPDATE SET api = excluded.api, base_url = excluded.base_url, models = excluded.models,
 			model_apis = excluded.model_apis, images = excluded.images, reasoning = excluded.reasoning, context_window = excluded.context_window`,
-		p.UserID, p.Name, p.API, p.BaseURL, strings.Join(p.Models, " "), modelAPIs(p), p.Images, p.Reasoning, p.ContextWindow, ts(p.CreatedAt))
+		p.UserID, p.Name, p.API, p.BaseURL, strings.Join(p.Models, " "), encodeModelAPIs(p.Models, p.ModelAPIs), p.Images, p.Reasoning, p.ContextWindow, ts(p.CreatedAt))
 	return err
 }
 
-// modelAPIs is how ModelAPIs is stored: "ID=API" pairs, in model order.
-func modelAPIs(p *Provider) string {
+// encodeModelAPIs is how ModelAPIs is stored: "ID=API" pairs, in model
+// order.
+func encodeModelAPIs(models []string, apis map[string]string) string {
 	var pairs []string
-	for _, id := range p.Models {
-		if api := p.ModelAPIs[id]; api != "" {
+	for _, id := range models {
+		if api := apis[id]; api != "" {
 			pairs = append(pairs, id+"="+api)
 		}
 	}
 	return strings.Join(pairs, " ")
+}
+
+func decodeModelAPIs(s string) map[string]string {
+	var apis map[string]string
+	for _, pair := range strings.Fields(s) {
+		if id, api, ok := strings.Cut(pair, "="); ok {
+			if apis == nil {
+				apis = map[string]string{}
+			}
+			apis[id] = api
+		}
+	}
+	return apis
 }
 
 // ModelAPI is the API a model of p speaks.
@@ -130,4 +137,48 @@ func (s *Store) DeleteProvider(ctx context.Context, userID, name string) error {
 		return err
 	}
 	return tx.Commit()
+}
+
+// ExtraModels are models a user added to one of hermitator's pi providers
+// because the pi in their agents' images does not list them yet.
+type ExtraModels struct {
+	UserID, Provider string
+	Models           []string
+	// ModelAPIs holds the API of each model that names one; pi picks one
+	// for the rest.
+	ModelAPIs map[string]string
+}
+
+// AllExtraModels returns a user's extra models, by provider.
+func (s *Store) AllExtraModels(ctx context.Context, userID string) (map[string]*ExtraModels, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT provider, models, model_apis FROM extra_models WHERE user_id = ?`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]*ExtraModels{}
+	for rows.Next() {
+		e := &ExtraModels{UserID: userID}
+		var models, apis string
+		if err := rows.Scan(&e.Provider, &models, &apis); err != nil {
+			return nil, err
+		}
+		e.Models, e.ModelAPIs = strings.Fields(models), decodeModelAPIs(apis)
+		out[e.Provider] = e
+	}
+	return out, rows.Err()
+}
+
+// PutExtraModels replaces a user's extra models for a provider; none
+// removes them.
+func (s *Store) PutExtraModels(ctx context.Context, e *ExtraModels) error {
+	if len(e.Models) == 0 {
+		_, err := s.db.ExecContext(ctx, `DELETE FROM extra_models WHERE user_id = ? AND provider = ?`, e.UserID, e.Provider)
+		return err
+	}
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO extra_models (user_id, provider, models, model_apis) VALUES (?, ?, ?, ?)
+		ON CONFLICT (user_id, provider) DO UPDATE SET models = excluded.models, model_apis = excluded.model_apis`,
+		e.UserID, e.Provider, strings.Join(e.Models, " "), encodeModelAPIs(e.Models, e.ModelAPIs))
+	return err
 }

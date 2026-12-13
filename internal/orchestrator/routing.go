@@ -370,7 +370,7 @@ func (m *Manager) statusText(ctx context.Context, ag *store.Agent, key store.Thr
 	if ag.Harness == store.HarnessPi {
 		fmt.Fprintf(&b, " (%s)", catalog.ProviderOrDefault(ag.PiProvider))
 	}
-	_, def := m.modelChoices(ctx, ag)
+	_, _, def := m.modelChoices(ctx, ag)
 	fmt.Fprintf(&b, "\nModel: %s", describeModel(ag, def))
 	fmt.Fprintf(&b, "\nState: %s", describeState(state, st.Busy))
 	here, busyHere := st.In(key)
@@ -521,8 +521,8 @@ func (m *Manager) newCommand(ctx context.Context, ag *store.Agent, msg im.Messag
 // onceCommand handles /once, which runs one message with another model
 // or effort; it reports whether the message was queued.
 func (m *Manager) onceCommand(ctx context.Context, ag *store.Agent, msg im.Message, arg string, reply func(string)) (queued bool) {
-	suggested, _ := m.modelChoices(ctx, ag)
-	model, effort, text := parseOnce(ag, suggested, arg)
+	_, all, _ := m.modelChoices(ctx, ag)
+	model, effort, text := parseOnce(ag, all, arg)
 	if text == "" {
 		reply("Usage: /once [MODEL] [EFFORT]: MESSAGE, for example /once opus max: review this design")
 		return

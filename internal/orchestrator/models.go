@@ -42,10 +42,13 @@ func describeModel(ag *store.Agent, def string) string {
 
 // modelCommand handles /model.
 func (m *Manager) modelCommand(ctx context.Context, ag *store.Agent, arg string, reply func(string)) {
-	suggested, def := m.modelChoices(ctx, ag)
+	suggested, all, def := m.modelChoices(ctx, ag)
 	choices := strings.Join(suggested, ", ")
-	if ag.Harness == store.HarnessClaude {
+	switch {
+	case ag.Harness == store.HarnessClaude:
 		choices += ", or a full model ID"
+	case len(all) > len(suggested):
+		choices += fmt.Sprintf(", or any of the %d other models pi lists for %s", len(all)-len(suggested), catalog.ProviderName(ag.PiProvider))
 	}
 	arg = strings.TrimSpace(arg)
 	if arg == "" {
@@ -64,7 +67,7 @@ func (m *Manager) modelCommand(ctx context.Context, ag *store.Agent, arg string,
 	}
 	ag.Model = model
 	text := fmt.Sprintf("🧠 From the next message, *%s* uses %s. The conversation carries on.", ag.Name, describeModel(ag, def))
-	if model != "" && !catalog.KnownModel(ag.Harness, suggested, model) {
+	if model != "" && !catalog.KnownModel(ag.Harness, all, model) {
 		text += fmt.Sprintf("\n\nI do not recognise %q; if it is wrong, the next turn will fail with the provider's own error. Usual choices: %s.", model, choices)
 	}
 	reply(text)
@@ -73,7 +76,7 @@ func (m *Manager) modelCommand(ctx context.Context, ag *store.Agent, arg string,
 // effortCommand handles /effort.
 func (m *Manager) effortCommand(ctx context.Context, ag *store.Agent, arg string, reply func(string)) {
 	levels := strings.Join(catalog.Efforts(ag.Harness), ", ")
-	_, def := m.modelChoices(ctx, ag)
+	_, _, def := m.modelChoices(ctx, ag)
 	arg = strings.ToLower(strings.TrimSpace(arg))
 	if arg == "" {
 		reply(fmt.Sprintf("*%s* uses %s.\nChange it with /effort LEVEL: %s. /effort default goes back to the default.", ag.Name, describeModel(ag, def), levels))
@@ -139,22 +142,29 @@ func parseOnce(ag *store.Agent, suggested []string, arg string) (model, effort, 
 	return model, effort, rest
 }
 
-// modelChoices lists the models an agent is likely to be told to run, and
-// what it runs when none is set ("" when the harness decides).
-func (m *Manager) modelChoices(ctx context.Context, ag *store.Agent) (suggested []string, def string) {
+// modelChoices lists the models an agent is likely to be told to run,
+// every model it can be (all, a superset), and what it runs when none is
+// set ("" when the harness decides).
+func (m *Manager) modelChoices(ctx context.Context, ag *store.Agent) (suggested, all []string, def string) {
 	switch ag.Harness {
 	case store.HarnessClaude:
-		return catalog.ClaudeModels, ""
+		return catalog.ClaudeModels, catalog.ClaudeModels, ""
 	case store.HarnessAgy:
-		return catalog.AgyModels, ""
+		return catalog.AgyModels, catalog.AgyModels, ""
 	}
 	if name, ok := catalog.CustomName(ag.PiProvider); ok {
 		p, err := m.store.Provider(ctx, ag.UserID, name)
 		if err != nil {
-			return nil, ""
+			return nil, nil, ""
 		}
 		own := catalog.OwnProvider(p)
-		return own.Models, own.DefaultModel
+		return own.Models, own.Models, own.DefaultModel
 	}
-	return catalog.ModelSuggestions(ag.Harness, ag.PiProvider), catalog.DefaultModelFor(ag.PiProvider)
+	provider := catalog.ProviderOrDefault(ag.PiProvider)
+	var extra []string
+	if e, err := m.store.AllExtraModels(ctx, ag.UserID); err == nil && e[provider] != nil {
+		extra = e[provider].Models
+	}
+	suggested, all = catalog.PiChoices(provider, m.cfg.Images.PiModels(ag.Image, provider), extra)
+	return suggested, all, catalog.DefaultModelFor(provider)
 }

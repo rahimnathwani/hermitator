@@ -81,7 +81,10 @@ type modelSet struct {
 	Choice            segmented
 	Other             string // the free-text input's name
 	Custom            string // its value, for a model off the list
-	Default           string // what "default" runs, when hermitator decides
+	// More are the models it can run that are not choices, which the
+	// free-text input completes.
+	More    []string
+	Default string // what "default" runs, when hermitator decides
 }
 
 // providerKey says whether a pi provider has the login or key it needs.
@@ -99,19 +102,6 @@ func modelKey(harness, provider string) string {
 		return "pi-" + providerOrCodex(provider)
 	}
 	return harness
-}
-
-// providerName is a pi provider's short display name.
-func providerName(id string) string {
-	if name, ok := catalog.CustomName(id); ok {
-		return name
-	}
-	for _, p := range catalog.PiProviders {
-		if p.ID == providerOrCodex(id) {
-			return p.Short
-		}
-	}
-	return id
 }
 
 func providerOrCodex(p string) string {
@@ -148,7 +138,13 @@ func newAgentFields(a *store.Agent, providers []catalog.Provider, ready map[stri
 		f.Provider.Options = append(f.Provider.Options, option{Value: p.ID, Label: p.Short, Title: title})
 		f.Keys = append(f.Keys, providerKey{Provider: p.ID, Name: p.Short, Login: p.ID == catalog.ProviderCodex,
 			Ready: ready[p.ID], Hidden: p.ID != f.Provider.Current})
-		f.Models = append(f.Models, modelChoice(a, store.HarnessPi, p.ID, p.DefaultModel, p.Models))
+		set := modelChoice(a, store.HarnessPi, p.ID, p.DefaultModel, p.Models)
+		for _, m := range p.All {
+			if !slices.Contains(p.Models, m) {
+				set.More = append(set.More, m)
+			}
+		}
+		f.Models = append(f.Models, set)
 	}
 	return f
 }
@@ -246,4 +242,16 @@ func formEffort(r *http.Request, harness string) string {
 		return ""
 	}
 	return e
+}
+
+// newAgentFamily is the image family new agents get.
+const newAgentFamily = "universal"
+
+// piKnown gives the models pi lists for each of hermitator's providers in
+// an image: an agent's, or new agents' for "".
+func (s *Server) piKnown(image string) func(provider string) []string {
+	if image == "" {
+		image, _ = s.Images.Current(newAgentFamily)
+	}
+	return func(provider string) []string { return s.Images.PiModels(image, provider) }
 }

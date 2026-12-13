@@ -28,7 +28,8 @@ var (
 	AgyEfforts = []string{"low", "medium", "high", "xhigh"}
 	// PiEfforts are pi's --thinking levels.
 	PiEfforts = []string{"off", "minimal", "low", "medium", "high", "xhigh", "max"}
-	// PiModels are suggestions per pi provider.
+	// PiModels are shortcuts to a pi provider's models, for those whose
+	// catalogue is too long to offer whole; see PiChoices.
 	PiModels = map[string][]string{
 		ProviderCodex:      {"gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna", "gpt-6-astra", "gpt-5.6-terra", "gpt-5.6-sol", "gpt-5.6-luna", "gpt-5.5"},
 		ProviderDeepSeek:   {"deepseek-v4-pro", "deepseek-flash"},
@@ -48,16 +49,47 @@ func Efforts(harness string) []string {
 	return ClaudeEfforts
 }
 
-// ModelSuggestions lists likely models for an agent on Claude Code or one
-// of hermitator's own pi providers.
-func ModelSuggestions(harness, provider string) []string {
-	switch harness {
-	case store.HarnessPi:
-		return PiModels[ProviderOrDefault(provider)]
-	case store.HarnessAgy:
-		return AgyModels
+// smallCatalog is the most models a pi provider can list for all of them
+// to be offered as choices; past it, PiModels' shortcuts are.
+const smallCatalog = 12
+
+// PiChoices works out the models offered for an agent on one of
+// hermitator's pi providers. known are the models pi in the agent's image
+// lists for it, nil when they could not be read, and extra the ones its
+// owner added because pi does not list them yet. suggested are the few to
+// choose from; all is every model the agent can be told to run.
+//
+// Taking them from the image keeps up with providers without a hermitator
+// release: a pi with a new model reaches an agent with its image.
+func PiChoices(provider string, known, extra []string) (suggested, all []string) {
+	provider = ProviderOrDefault(provider)
+	switch {
+	case known != nil && len(known) <= smallCatalog:
+		// Newest first, near enough: "gpt-6.2-sol" sorts after "gpt-6.1-sol".
+		suggested = slices.Clone(known)
+		slices.Sort(suggested)
+		slices.Reverse(suggested)
+	case known != nil:
+		for _, m := range PiModels[provider] {
+			if slices.Contains(known, m) {
+				suggested = append(suggested, m)
+			}
+		}
+	default:
+		suggested = slices.Clone(PiModels[provider])
 	}
-	return ClaudeModels
+	for _, m := range extra {
+		if !slices.Contains(suggested, m) {
+			suggested = append(suggested, m)
+		}
+	}
+	all = slices.Clone(suggested)
+	for _, m := range known {
+		if !slices.Contains(all, m) {
+			all = append(all, m)
+		}
+	}
+	return suggested, all
 }
 
 // ValidEffort reports whether a harness accepts an effort level; "" means
@@ -100,6 +132,19 @@ var PiProviders = []Provider{
 	{ID: ProviderDeepSeek, Name: "DeepSeek API", Short: "DeepSeek", DefaultModel: harness.DefaultModels[ProviderDeepSeek]},
 	{ID: ProviderOpenRouter, Name: "OpenRouter API", Short: "OpenRouter", DefaultModel: harness.DefaultModels[ProviderOpenRouter]},
 	{ID: ProviderOpenCodeGo, Name: "OpenCode Go subscription", Short: "OpenCode Go", DefaultModel: harness.DefaultModels[ProviderOpenCodeGo]},
+}
+
+// ProviderName is a pi provider's short name, or a user's provider's own.
+func ProviderName(id string) string {
+	if name, ok := CustomName(id); ok {
+		return name
+	}
+	for _, p := range PiProviders {
+		if p.ID == ProviderOrDefault(id) {
+			return p.Short
+		}
+	}
+	return id
 }
 
 // ProviderOrDefault is the pi provider an agent uses: its own, or ChatGPT.
@@ -145,18 +190,52 @@ func apiByTag(word string) (ProviderAPI, bool) {
 	return ProviderAPIs[i], true
 }
 
+// ParseModels reads a Models box: IDs separated by lines, commas or
+// spaces, each optionally followed by the tag of the API its model speaks.
+// apis holds the models whose API is not def, the one their provider
+// speaks ("" when it has none of its own).
+func ParseModels(text, def string) (models []string, apis map[string]string, err error) {
+	words := strings.FieldsFunc(text, func(r rune) bool { return r == ',' || r == ' ' || r == '\n' || r == '\r' || r == '\t' })
+	tagged := map[string]string{}
+	for _, w := range words {
+		if a, ok := apiByTag(w); ok {
+			if len(models) == 0 {
+				return nil, nil, fmt.Errorf("%s goes after the ID of the model that speaks that API, like claude-sonnet-4-6 messages", a.Tag)
+			}
+			tagged[models[len(models)-1]] = a.ID
+			continue
+		}
+		if !slices.Contains(models, w) {
+			models = append(models, w)
+		}
+	}
+	if len(models) > 50 || slices.ContainsFunc(models, func(id string) bool { return len(id) > 200 }) {
+		return nil, nil, fmt.Errorf("list at most 50 model IDs, one per line, like qwen3.8-27b")
+	}
+	for id, api := range tagged {
+		if api != def {
+			if apis == nil {
+				apis = map[string]string{}
+			}
+			apis[id] = api
+		}
+	}
+	return models, apis, nil
+}
+
 // ModelLines are a provider's models as the form shows them: one per
 // line, each followed by its API's tag when it differs from the
 // provider's.
-func ModelLines(p *store.Provider) []string {
+func ModelLines(p *store.Provider) []string { return Lines(p.Models, p.ModelAPIs) }
+
+// Lines writes models back the way ParseModels reads them, one per line.
+func Lines(models []string, apis map[string]string) []string {
 	var out []string
-	for _, id := range p.Models {
+	for _, id := range models {
 		line := id
-		if api := p.ModelAPI(id); api != p.API {
-			for _, a := range ProviderAPIs {
-				if a.ID == api {
-					line += " " + a.Tag
-				}
+		for _, a := range ProviderAPIs {
+			if a.ID == apis[id] {
+				line += " " + a.Tag
 			}
 		}
 		out = append(out, line)
@@ -184,14 +263,15 @@ func ModelBaseURL(p *store.Provider, id string) string {
 // one its owner added.
 type Provider struct {
 	ID, Name, Short, DefaultModel string
-	Models                        []string
+	// Models are the ones to choose from; All is every one it can run.
+	Models, All []string
 	// Custom is set for the owner's own providers.
 	Custom bool
 }
 
 // OwnProvider describes one of a user's providers as a choice.
 func OwnProvider(p *store.Provider) Provider {
-	out := Provider{ID: CustomProvider(p.Name), Name: p.Name, Short: p.Name, Models: p.Models, Custom: true}
+	out := Provider{ID: CustomProvider(p.Name), Name: p.Name, Short: p.Name, Models: p.Models, All: p.Models, Custom: true}
 	if len(p.Models) > 0 {
 		out.DefaultModel = p.Models[0]
 	}
@@ -221,35 +301,14 @@ func CleanProvider(p *store.Provider) error {
 	}
 	u.Path, u.RawPath = path, ""
 	p.BaseURL = u.String()
-	// IDs are separated by lines, commas or spaces; an API's tag after an
-	// ID says that model speaks that API.
-	words := strings.FieldsFunc(strings.Join(p.Models, " "), func(r rune) bool { return r == ',' || r == ' ' || r == '\n' || r == '\r' || r == '\t' })
-	p.Models = nil
-	apis := map[string]string{}
-	for _, w := range words {
-		if a, ok := apiByTag(w); ok {
-			if len(p.Models) == 0 {
-				return fmt.Errorf("%s goes after the ID of the model that speaks that API, like claude-sonnet-4-6 messages", a.Tag)
-			}
-			apis[p.Models[len(p.Models)-1]] = a.ID
-			continue
-		}
-		if !slices.Contains(p.Models, w) {
-			p.Models = append(p.Models, w)
-		}
+	models, apis, err := ParseModels(strings.Join(p.Models, " "), p.API)
+	if err != nil {
+		return err
 	}
-	p.ModelAPIs = nil
-	for id, api := range apis {
-		if api != p.API {
-			if p.ModelAPIs == nil {
-				p.ModelAPIs = map[string]string{}
-			}
-			p.ModelAPIs[id] = api
-		}
-	}
-	if len(p.Models) == 0 || len(p.Models) > 50 || slices.ContainsFunc(p.Models, func(id string) bool { return len(id) > 200 }) {
+	if len(models) == 0 {
 		return fmt.Errorf("list the IDs of the models it serves, one per line, like qwen3.8-27b")
 	}
+	p.Models, p.ModelAPIs = models, apis
 	if p.ContextWindow < 0 || p.ContextWindow > 100_000_000 {
 		return fmt.Errorf("the context window is a number of tokens, like 262144; leave it empty if you do not know it")
 	}

@@ -113,7 +113,8 @@
   {{range .Models}}
   <div class="model-set" data-harness="{{.Harness}}" data-provider="{{.Provider}}"{{if .Hidden}} hidden{{end}}>
     {{template "seg" .Choice}}
-    <input class="other" name="{{.Other}}" value="{{.Custom}}" placeholder="model ID" autocomplete="off" spellcheck="false" aria-label="Model ID">
+    <input class="other" name="{{.Other}}" value="{{.Custom}}" placeholder="model ID" autocomplete="off" spellcheck="false" aria-label="Model ID"{{if .More}} list="{{.Other}}-list"{{end}}>
+    {{if .More}}<datalist id="{{.Other}}-list">{{range .More}}<option value="{{.}}">{{end}}</datalist>{{end}}
     {{with .Default}}<p class="hint">The default is <code>{{.}}</code>.</p>{{end}}
   </div>
   {{end}}
@@ -130,4 +131,17 @@
   <legend>Thinking</legend>
   {{template "seg" .AgyEffort}}
 </fieldset>
+{{end}}
+
+{{define "extra-models"}}
+<details class="extra-models section"{{if .Lines}} open{{end}}>
+  <summary class="small">Models pi does not list yet{{with .Added}} · {{.}} added{{end}}</summary>
+  <form method="post" action="/settings/extra-models" class="narrow-form">
+    <input type="hidden" name="provider" value="{{.ID}}">
+    <label class="field"><span class="label">Models</span>
+      <textarea name="models" rows="2" placeholder="new-model-id" autocomplete="off" spellcheck="false" class="mono">{{.Lines}}</textarea>
+      <p class="hint">For a model {{.Short}} offers before pi lists it{{with .Known}} (pi in new agents' image lists {{.}}){{end}}: its ID, one per line. Put <code>messages</code>, <code>responses</code> or <code>completions</code> after an ID to say which API it speaks; otherwise pi guesses. Agents on {{.Short}} can choose it from their next turn, and its turns count as $0 against your spending limits.</p></label>
+    <div class="form-actions"><button class="small">Save</button></div>
+  </form>
+</details>
 {{end}}

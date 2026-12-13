@@ -57,8 +57,9 @@ const AgyTokenPath = "~/.gemini/antigravity-cli/antigravity-oauth-token"
 // what the host sends into it rather than replacing it.
 const PiModelsPath = "~/.pi/agent/models.json"
 
-// CustomProviderPrefix starts the names of the providers hermitator puts
-// in pi's models.json; the agent's own entries there are left alone.
+// CustomProviderPrefix starts the names of users' own providers in pi's
+// models.json. hermitator owns those entries and the ones for its built-in
+// providers; the agent's other entries there are left alone.
 const CustomProviderPrefix = "custom-"
 
 // Harness names.
