@@ -11,6 +11,7 @@ One process on the host, `hermitator serve`, contains:
 | Component | Package | Job |
 |---|---|---|
 | Gateway | `internal/gateway` | One whatsmeow client per linked WhatsApp account. Decrypts media, sends replies, reactions and typing indicators, and runs the QR and phone-number pairing flows. |
+| Agent API | `internal/waagent` | Client for WhatsApp's Agent Platform API, which serves agents a user creates in WhatsApp and connects with an API key; `waagenttest` fakes it for tests. |
 | Messages | `internal/im` | What passes between the gateway and the orchestrator: incoming `Message`s and the `Messenger` that sends answers. Neither imports the other. |
 | Orchestrator | `internal/orchestrator` | Routes messages to agents, runs turns, delivers output, and suspends idle sandboxes. |
 | Vault | `internal/vault` | Users' encrypted secrets, and what a turn gets from them: environment, credential files, values to redact, egress placeholders. Refreshes ChatGPT tokens on the host. Never touches a sandbox. |
@@ -698,6 +699,40 @@ puts a banner on every page, keeps admin pages closed until they stop, and
 records both identities in the audit log. Sessions are random 256-bit tokens
 stored as SHA-256 hashes; passwords are argon2id; logins are throttled per
 address; cross-origin form posts are rejected.
+
+## Agents created in WhatsApp
+
+Besides linked numbers, the gateway serves agents the owner creates in
+WhatsApp (Settings > Agents) and connects in the panel with the API key
+WhatsApp gives them. Such an account has `transport = agent_api`; its key
+is the user secret `whatsapp_agent:<account id>`, encrypted like the
+others and never in a sandbox. The API is described in WhatsApp's
+developer manual (version 1, August 2026).
+
+Messages come by long polling `GET /agent/v1/updates`, so the host needs
+no public endpoint. WhatsApp keeps updates for 30 days and polling does
+not consume them: the gateway writes each message down (`inbound`, as
+for linked numbers) before saving the offset past it, in
+`whatsapp_accounts.agent_offset`, so a restart in between hands it over
+again rather than losing it. The first poll of a new account reads the
+whole buffer but skips messages from more than ten minutes before the
+account was connected: they were never meant for hermitator, and an
+agent connected again would otherwise answer its history. Only one poll
+per agent may run (a second replaces the first with a 409), so the panel
+refuses a key that is already connected.
+
+Only its creator can write to such an agent, so every message is the
+owner's; WhatsApp gives an opaque `user:<id>`, never a number. The
+account's fallback agent answers it with no `/link`. The API cannot
+edit, react or send polls, so for these accounts the gateway sends no
+progress notes and no reactions, renews the typing indicator every 20 s
+(read receipts and typing share 12 requests a minute), sends polls as
+numbered text and reads a number in the next message as the vote, splits
+text over 4096 characters, and sends files outside the API's types as
+documents. A send is repeated only when the API says it certainly did
+not go, never after a timeout or server error, so nothing arrives twice.
+A key WhatsApp rejects (regenerated, agent removed, app reinstalled)
+marks the account logged out until a new one is pasted.
 
 ## Restarts
 

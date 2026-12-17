@@ -72,6 +72,32 @@ func TestFallbackOnlyServesTheOwner(t *testing.T) {
 	e.quiet(t, "friend@s.whatsapp.net")
 }
 
+// Only its creator can write to an agent connected with an API key, so
+// its sender, whose number WhatsApp never reveals, is the owner: the
+// fallback agent answers and commands work, with no /link.
+func TestAgentAPIAccountServesItsCreator(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	e.m.vault.PutSecret(ctx, e.user.ID, store.SecretClaudeToken, "tok")
+	acct := &store.Account{UserID: e.user.ID, PushName: "Muse", Status: store.AccountConnected,
+		FallbackAgentID: e.agent.ID, Transport: store.TransportAgentAPI}
+	if err := e.st.CreateAccount(ctx, acct); err != nil {
+		t.Fatal(err)
+	}
+	const creator = "user:50972923564215"
+	msg := func(id, text string) im.Message {
+		return im.Message{AccountID: acct.ID, Chat: creator, Sender: creator, SenderName: "Alex", ID: id, Text: text, Time: time.Now()}
+	}
+	e.m.HandleMessage(ctx, msg("w1", "/status"))
+	if got := e.rec.wait(t, "text"); got.chat != creator || !strings.Contains(got.body, "*bot*") {
+		t.Fatalf("status went to %s: %q", got.chat, got.body)
+	}
+	e.m.HandleMessage(ctx, msg("w2", "hello agent"))
+	if got := e.rec.wait(t, "text"); got.body != "*echo:* hello agent" {
+		t.Fatalf("reply = %q", got.body)
+	}
+}
+
 func TestLinkGuessingIsThrottled(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()

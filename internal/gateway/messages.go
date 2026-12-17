@@ -3,6 +3,7 @@ package gateway
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"mime"
 	"net/http"
@@ -358,12 +359,18 @@ func firstNonEmpty(ss ...string) string {
 
 // SendText implements im.Messenger.
 func (g *Gateway) SendText(ctx context.Context, accountID, chat, text string) (string, error) {
+	if a := g.agent(accountID); a != nil {
+		return g.agentSendText(ctx, a, chat, text, "")
+	}
 	return g.SendNote(ctx, accountID, chat, text)
 }
 
 // SendReply implements im.Messenger: text that quotes an
 // earlier message, so the phone shows what it answers.
 func (g *Gateway) SendReply(ctx context.Context, accountID, chat, text string, q im.Quote) (string, error) {
+	if a := g.agent(accountID); a != nil {
+		return g.agentSendText(ctx, a, chat, text, q.MessageID)
+	}
 	cli, jid, err := g.target(accountID, chat)
 	if err != nil {
 		return "", err
@@ -381,8 +388,12 @@ func (g *Gateway) SendReply(ctx context.Context, accountID, chat, text string, q
 }
 
 // SendNote implements im.Messenger: a text whose ID comes
-// back, so it can be edited.
+// back, so it can be edited. Agent accounts cannot edit, so they send no
+// notes; their typing indicator shows the agent at work instead.
 func (g *Gateway) SendNote(ctx context.Context, accountID, chat, text string) (string, error) {
+	if g.agent(accountID) != nil {
+		return "", errors.ErrUnsupported
+	}
 	cli, jid, err := g.target(accountID, chat)
 	if err != nil {
 		return "", err
@@ -398,6 +409,9 @@ func (g *Gateway) SendNote(ctx context.Context, accountID, chat, text string) (s
 // Edit implements im.Messenger. WhatsApp lets a message be
 // edited for about twenty minutes after it was sent.
 func (g *Gateway) Edit(ctx context.Context, accountID, chat, messageID, text string) error {
+	if g.agent(accountID) != nil {
+		return errors.ErrUnsupported
+	}
 	cli, jid, err := g.target(accountID, chat)
 	if err != nil {
 		return err
@@ -410,8 +424,12 @@ func (g *Gateway) Edit(ctx context.Context, accountID, chat, messageID, text str
 }
 
 // SendPoll implements im.Messenger: a single-choice poll,
-// remembered so its votes can be read back.
+// remembered so its votes can be read back. Agent accounts send it as
+// numbered text, and read a number in the next message as the vote.
 func (g *Gateway) SendPoll(ctx context.Context, accountID, chat, question string, options []string) error {
+	if a := g.agent(accountID); a != nil {
+		return g.agentSendPoll(ctx, a, chat, question, options)
+	}
 	cli, jid, err := g.target(accountID, chat)
 	if err != nil {
 		return err
@@ -463,6 +481,9 @@ func outboundKind(mimeBase string) string {
 
 // SendFile implements im.Messenger.
 func (g *Gateway) SendFile(ctx context.Context, accountID, chat, name string, data []byte, caption string) error {
+	if a := g.agent(accountID); a != nil {
+		return g.agentSendFile(ctx, a, chat, name, data, caption)
+	}
 	cli, jid, err := g.target(accountID, chat)
 	if err != nil {
 		return err
@@ -531,8 +552,12 @@ func (g *Gateway) SendFile(ctx context.Context, accountID, chat, name string, da
 	return err
 }
 
-// React implements im.Messenger.
+// React implements im.Messenger. Agents cannot react, so for them it
+// does nothing.
 func (g *Gateway) React(ctx context.Context, accountID, chat, sender, messageID, emoji string) error {
+	if g.agent(accountID) != nil {
+		return nil
+	}
 	cli, jid, err := g.target(accountID, chat)
 	if err != nil {
 		return err
@@ -549,6 +574,9 @@ func (g *Gateway) React(ctx context.Context, accountID, chat, sender, messageID,
 // receipts; on the owner's own account they would mark messages as read
 // before the owner had seen them.
 func (g *Gateway) MarkRead(ctx context.Context, accountID, chat, sender, messageID string) error {
+	if a := g.agent(accountID); a != nil {
+		return a.client.MarkRead(ctx, messageID, false)
+	}
 	acct, err := g.store.Account(ctx, accountID)
 	if err != nil || acct.Personal() {
 		return err
@@ -563,6 +591,9 @@ func (g *Gateway) MarkRead(ctx context.Context, accountID, chat, sender, message
 
 // Typing implements im.Messenger.
 func (g *Gateway) Typing(ctx context.Context, accountID, chat string, typing bool) error {
+	if a := g.agent(accountID); a != nil {
+		return g.agentTyping(ctx, a, chat, typing)
+	}
 	cli, jid, err := g.target(accountID, chat)
 	if err != nil {
 		return err

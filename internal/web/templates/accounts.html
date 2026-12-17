@@ -3,12 +3,67 @@
 <div class="page-head">
   <div>
     <h1>WhatsApp</h1>
-    <p class="lede">The numbers your agents talk through. Link a number that belongs to your agents and message it from your own WhatsApp, or link your own number the way WhatsApp Web is linked. hermitator only acts in chats linked to an agent, and ignores everyone else.</p>
+    <p class="lede">How your agents reach WhatsApp. Connect an agent you create in WhatsApp itself, which needs no second number; or link a number that belongs to your agents, or your own number, the way WhatsApp Web is linked, which also works in groups and with other people. hermitator only acts in chats linked to an agent, and ignores everyone else.</p>
   </div>
-  <div class="actions"><form method="post" action="/accounts/pair"><button class="primary">{{icon "plus"}}Link a number</button></form></div>
+  <div class="actions"><a class="button" href="#connect-agent">{{icon "plus"}}Connect a WhatsApp agent</a><form method="post" action="/accounts/pair"><button class="primary">{{icon "plus"}}Link a number</button></form></div>
 </div>
 
 {{range $d.Accounts}}
+{{if .AgentAPI}}
+<section class="card">
+  <div class="card-head">
+    <div class="list-main">
+      <span class="tile">{{icon "chat"}}</span>
+      <span><strong>{{.PushName}}</strong><span class="sub">WhatsApp agent · only you can message it</span></span>
+    </div>
+    {{if .Online}}<span class="state state-awake">Connected</span>{{else if eq .Status "logged_out"}}<span class="state state-error">Key rejected</span>{{else}}<span class="state state-stopped">{{.Status}}</span>{{end}}
+  </div>
+  {{if eq .Status "logged_out"}}
+  <div class="callout danger">{{icon "alert"}}<span>WhatsApp no longer accepts this agent's key: it was regenerated, the agent was removed, or WhatsApp was reinstalled. Paste a new key from the agent's chat info below.</span></div>
+  {{end}}
+  <div class="callout">{{icon "info"}}<span>Its chat goes through a Meta service and is not end-to-end encrypted. It can't join groups, and agents here can't edit messages, react or send polls: you see a typing indicator instead of progress notes, and polls arrive as numbered lists.</span></div>
+  <div class="setting">
+    <div class="about"><h3>Answered by</h3><p>The hermitator agent that answers your messages to it.</p></div>
+    <div class="control">
+      {{$fb := .FallbackAgentID}}
+      <form method="post" action="/accounts/{{.ID}}/fallback" class="inline-form" data-track>
+        <div class="seg">
+          {{- range $d.Agents}}
+          <label><input type="radio" name="agent" value="{{.ID}}"{{if eq .ID $fb}} checked{{end}}><span>{{.Name}}</span></label>
+          {{- end}}
+        </div>
+        <button class="small" data-save>Save</button><span class="unsaved">Unsaved</span>
+      </form>
+    </div>
+  </div>
+  <div class="setting">
+    <div class="about"><h3>API key</h3><p>After you generate a new key in WhatsApp, paste it here.</p></div>
+    <div class="control">
+      <form method="post" action="/accounts/{{.ID}}/key" class="inline-form">
+        <input type="password" name="key" placeholder="New API key" autocomplete="off" aria-label="New API key" required>
+        <button class="small">Replace</button>
+      </form>
+    </div>
+  </div>
+  <div class="setting">
+    <div class="about"><h3>Disconnect</h3><p>hermitator stops answering this agent and forgets its key.</p></div>
+    <div class="control">
+      <form method="post" action="/accounts/{{.ID}}/delete" data-confirm="Disconnect" data-confirm-title="Disconnect {{.PushName}}?">
+        <template data-confirm-body>
+          <p>hermitator deletes this agent's API key and stops answering it.</p>
+          <ul>
+            {{with .Fallback}}<li>{{.}} stops answering your messages to it.</li>{{end}}
+            {{with .Chats}}<li><strong>{{len .}} linked chat{{if gt (len .) 1}}s{{end}}</strong> {{if gt (len .) 1}}stop{{else}}stops{{end}} reaching your agents.</li>{{end}}
+            <li>Your agents and their files are kept. The agent stays in WhatsApp until you remove it there, under Settings &gt; Agents.</li>
+          </ul>
+          <p>To undo this, connect it again here with its API key.</p>
+        </template>
+        <button class="small danger">{{icon "trash"}}Disconnect…</button>
+      </form>
+    </div>
+  </div>
+</section>
+{{else}}
 <section class="card">
   <div class="card-head">
     <div class="list-main">
@@ -69,6 +124,7 @@
     </div>
   </div>
 </section>
+{{end}}
 {{else}}
 <section class="card empty">
   <div class="tile">{{icon "chat"}}</div>
@@ -77,4 +133,26 @@
   <form method="post" action="/accounts/pair"><button class="primary">{{icon "plus"}}Link a number</button></form>
 </section>
 {{end}}
+
+<section class="card" id="connect-agent">
+  <div class="card-head"><div class="list-main"><span class="tile">{{icon "chat"}}</span><span><strong>Connect a WhatsApp agent</strong><span class="sub">No second number needed</span></span></div></div>
+  <ol class="how">
+    <li>In WhatsApp, open <em>Settings &gt; Agents &gt; Add an agent</em>, and give it a name.</li>
+    <li>In its chat, tap <em>View API key</em> (or <em>Chat info &gt; API key</em>) and copy the key.</li>
+    <li>Paste it here and choose which of your agents answers it.</li>
+  </ol>
+  <p class="hint">Only you can message an agent like this, in its own chat, and the chat is not end-to-end encrypted. To use your agents in groups or with other people, link a number instead.</p>
+  {{if $d.Agents}}
+  <form method="post" action="/accounts/agent" class="stack">
+    <label class="field"><span class="label">Name</span><input name="name" placeholder="As you named it in WhatsApp" autocomplete="off"></label>
+    <label class="field"><span class="label">API key</span><input type="password" name="key" autocomplete="off" required></label>
+    <fieldset class="field"><legend>Answered by</legend>
+      <div class="seg">{{range $i, $a := $d.Agents}}<label><input type="radio" name="agent" value="{{$a.ID}}"{{if eq $i 0}} checked{{end}}><span>{{$a.Name}}</span></label>{{end}}</div>
+    </fieldset>
+    <button class="primary">Connect</button>
+  </form>
+  {{else}}
+  <p><a href="/agents/new">Create an agent</a> first, then connect it here.</p>
+  {{end}}
+</section>
 {{end}}

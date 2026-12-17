@@ -47,6 +47,8 @@ type Gateway interface {
 	PairPhone(ctx context.Context, p *gateway.Pairing, phone string) (string, error)
 	Remove(ctx context.Context, accountID string) error
 	ApplyKind(ctx context.Context, accountID string) error
+	ConnectAgent(ctx context.Context, userID, token, name, agentID string) (*store.Account, error)
+	ReplaceAgentKey(ctx context.Context, accountID, token string) error
 }
 
 // Server serves the control panel.
@@ -152,6 +154,8 @@ func (s *Server) Handler() (http.Handler, error) {
 	tenant("POST /accounts/{id}/fallback", s.setFallback)
 	tenant("POST /accounts/{id}/kind", s.setKind)
 	tenant("POST /accounts/{id}/delete", s.deleteAccount)
+	tenant("POST /accounts/agent", s.connectAgent)
+	tenant("POST /accounts/{id}/key", s.replaceAgentKey)
 	tenant("GET /settings", s.settingsPage)
 	tenant("POST /settings/secret", s.saveSecret)
 	tenant("POST /settings/providers", s.saveProvider)

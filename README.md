@@ -58,6 +58,12 @@ keep hundreds of them.
   and the agent gets the edited version.
   When an agent needs you to choose ("Deploy to production?"), it can
   send a WhatsApp poll; your tap comes back to it as a message.
+  Without a second number, create an agent in WhatsApp itself (Settings >
+  Agents) and paste its API key into the panel. That uses WhatsApp's
+  official Agent Platform, so there is nothing to be banned for, but it
+  does less: only you can message it, in its own chat, which is not
+  end-to-end encrypted; no groups, edits, reactions or polls (a typing
+  indicator shows it working, and polls become numbered lists).
 - **Work that carries on without you.** Ask an agent to do something
   later ("every weekday at 9, check CI and tell me") and it schedules it;
   the host keeps the timetable, so the agent still sleeps until then. A

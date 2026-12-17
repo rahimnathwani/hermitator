@@ -43,8 +43,9 @@ func (m *Manager) LinkCode(ctx context.Context, agentID string, fresh bool) (str
 //
 // The owner is whoever the linked account belongs to: messages the account
 // itself sends (when it is the owner's own number) and messages from the
-// owner's other numbers (when it is a number dedicated to agents). Only
-// the owner can run commands.
+// owner's other numbers (when it is a number dedicated to agents), and
+// everything sent to an agent connected with an API key. Only the owner
+// can run commands.
 //
 // A linked chat sends its agent everything. An unlinked direct chat from
 // one of the owner's numbers goes to the account's fallback agent, if it
@@ -56,7 +57,8 @@ func (m *Manager) HandleMessage(ctx context.Context, msg im.Message) (queued boo
 		return false
 	}
 	reply := func(text string) { chatRef{m: m, msg: msg}.send(text) }
-	owner := msg.FromMe || m.store.IsOwnerNumber(ctx, acct.UserID, msg.SenderPhone)
+	// Only its creator can write to an agent connected with an API key.
+	owner := msg.FromMe || acct.AgentAPI() || m.store.IsOwnerNumber(ctx, acct.UserID, msg.SenderPhone)
 
 	// A command sent as a reply is still a command; the quote and anything
 	// it brought along are for the agent.

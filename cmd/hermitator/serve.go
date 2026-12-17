@@ -117,6 +117,7 @@ func serve() error {
 		return err
 	}
 	gw.SetHandler(mgr.HandleMessage)
+	gw.SetKeys(vlt)
 	mgr.SetMessenger(gw)
 
 	updater := startUpdater(ctx, cfg, images, st, mgr.NotifyOperators, log)

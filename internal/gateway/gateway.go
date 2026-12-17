@@ -4,6 +4,12 @@
 // account is a companion device of its owner's phone, exactly like
 // WhatsApp Web, so messages the owner sends from their phone arrive here
 // too, flagged as their own.
+//
+// It also polls, for every agent the owner created in WhatsApp and
+// connected with an API key, WhatsApp's Agent Platform API (agentapi.go).
+// Those accounts do less (one direct chat with the creator, no edits,
+// reactions or polls), and the Messenger methods make up for it where
+// they can.
 package gateway
 
 import (
@@ -55,6 +61,10 @@ type Gateway struct {
 	pairings map[string]*Pairing
 	sent     recent
 	names    nameCache
+
+	keys      Keys
+	agentBase string
+	agents    map[string]*agentAccount
 }
 
 type account struct {
@@ -93,6 +103,7 @@ func Open(ctx context.Context, path string, st *hstore.Store, log *slog.Logger) 
 		log:       log,
 		accounts:  map[string]*account{},
 		pairings:  map[string]*Pairing{},
+		agents:    map[string]*agentAccount{},
 	}, nil
 }
 
@@ -107,6 +118,15 @@ func (g *Gateway) Start(ctx context.Context) error {
 		return err
 	}
 	for _, a := range accts {
+		if a.AgentAPI() {
+			if a.Status == hstore.AccountLoggedOut || g.keys == nil {
+				continue
+			}
+			if token := g.keys.Secret(ctx, a.UserID, a.KeySecret()); token != "" {
+				g.startAgent(a, token)
+			}
+			continue
+		}
 		if a.JID == "" || a.Status == hstore.AccountLoggedOut {
 			continue
 		}
@@ -147,23 +167,27 @@ func (g *Gateway) attach(accountID string, client *whatsmeow.Client) {
 	client.AddEventHandler(func(evt any) { g.handleEvent(a, evt) })
 	// whatsmeow calls handlers synchronously; hand messages to a goroutine
 	// that preserves their order.
-	go func() {
-		pruned := time.Now()
-		for {
-			select {
-			case <-g.ctx.Done():
-				return
-			case msg := <-a.queue:
-				if g.handler != nil && !g.handler(g.ctx, msg) {
-					g.store.InboundDone(g.ctx, a.id, msg.ID)
-				}
-				if time.Since(pruned) > time.Hour {
-					pruned = time.Now()
-					g.store.PruneInbound(g.ctx, pruned.Add(-inboundKeep))
-				}
+	go g.runQueue(g.ctx, a.id, a.queue)
+}
+
+// runQueue hands an account's messages to the handler, one at a time and
+// in order.
+func (g *Gateway) runQueue(ctx context.Context, accountID string, queue chan im.Message) {
+	pruned := time.Now()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case msg := <-queue:
+			if g.handler != nil && !g.handler(g.ctx, msg) {
+				g.store.InboundDone(g.ctx, accountID, msg.ID)
+			}
+			if time.Since(pruned) > time.Hour {
+				pruned = time.Now()
+				g.store.PruneInbound(g.ctx, pruned.Add(-inboundKeep))
 			}
 		}
-	}()
+	}
 }
 
 // Close disconnects every client.
@@ -175,6 +199,9 @@ func (g *Gateway) Close() {
 	}
 	for _, p := range g.pairings {
 		p.cancel()
+	}
+	for _, a := range g.agents {
+		a.cancel()
 	}
 }
 
@@ -190,6 +217,9 @@ func (g *Gateway) client(accountID string) (*whatsmeow.Client, error) {
 
 // Connected reports whether an account's client is online.
 func (g *Gateway) Connected(accountID string) bool {
+	if a := g.agent(accountID); a != nil {
+		return a.online.Load()
+	}
 	c, err := g.client(accountID)
 	return err == nil && c.IsConnected() && c.IsLoggedIn()
 }
@@ -200,7 +230,7 @@ func (g *Gateway) Connected(accountID string) bool {
 // claims to be online stops the phone from getting notifications.
 func (g *Gateway) ApplyKind(ctx context.Context, accountID string) error {
 	acct, err := g.store.Account(ctx, accountID)
-	if err != nil {
+	if err != nil || acct.AgentAPI() {
 		return err
 	}
 	cli, err := g.client(accountID)
@@ -217,8 +247,17 @@ func (g *Gateway) ApplyKind(ctx context.Context, accountID string) error {
 	return cli.SendPresence(ctx, presence)
 }
 
-// Remove logs an account out of WhatsApp and forgets it.
+// Remove logs an account out of WhatsApp and forgets it. An agent
+// account's key is deleted; the agent itself stays in WhatsApp until its
+// owner removes it there.
 func (g *Gateway) Remove(ctx context.Context, accountID string) error {
+	if acct, err := g.store.Account(ctx, accountID); err == nil && acct.AgentAPI() {
+		g.stopAgent(accountID)
+		if g.keys != nil {
+			g.keys.PutSecret(ctx, acct.UserID, acct.KeySecret(), "")
+		}
+		return g.store.DeleteAccount(ctx, accountID)
+	}
 	g.mu.Lock()
 	a := g.accounts[accountID]
 	delete(g.accounts, accountID)
@@ -277,12 +316,14 @@ func (g *Gateway) handleEvent(a *account, evt any) {
 }
 
 // dispatch queues a message for the handler.
-func (g *Gateway) dispatch(a *account, msg im.Message) {
+func (g *Gateway) dispatch(a *account, msg im.Message) { g.queueFor(a.id, a.queue, msg) }
+
+func (g *Gateway) queueFor(accountID string, queue chan im.Message, msg im.Message) {
 	select {
-	case a.queue <- msg:
+	case queue <- msg:
 	default:
 		// Still written down: the next start hands it over.
-		g.log.Warn("message queue full; leaving a message for later", "account", a.id)
+		g.log.Warn("message queue full; leaving a message for later", "account", accountID)
 	}
 }
 

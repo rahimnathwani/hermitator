@@ -109,10 +109,13 @@ func (s *Server) Token() string {
 	return s.token
 }
 
-// Rotate replaces the key, as regenerating it in WhatsApp does.
+// Rotate replaces the key, as regenerating it in WhatsApp does. A poll
+// held open with the old key ends with the error a new one would get.
 func (s *Server) Rotate(token string) {
 	s.mu.Lock()
 	s.token = token
+	close(s.wake)
+	s.wake = make(chan struct{})
 	s.mu.Unlock()
 }
 
@@ -216,6 +219,7 @@ func (s *Server) poll(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	s.polls++
 	gen := s.polls
+	token := s.token
 	s.mu.Unlock()
 	deadline := time.After(time.Duration(timeout) * time.Second)
 	for {
@@ -223,6 +227,11 @@ func (s *Server) poll(w http.ResponseWriter, r *http.Request) {
 		if s.polls != gen {
 			s.mu.Unlock()
 			writeError(w, http.StatusConflict, waagent.CodeReplaced, "(#1752041) A newer poll replaced this one", "")
+			return
+		}
+		if s.token != token {
+			s.mu.Unlock()
+			writeError(w, http.StatusBadRequest, waagent.CodeInvalid, "(#100) Invalid token", "")
 			return
 		}
 		if offset < len(s.updates) {

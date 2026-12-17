@@ -65,6 +65,10 @@ func (noGateway) PairPhone(context.Context, *gateway.Pairing, string) (string, e
 }
 func (noGateway) Remove(context.Context, string) error    { return nil }
 func (noGateway) ApplyKind(context.Context, string) error { return nil }
+func (noGateway) ConnectAgent(context.Context, string, string, string, string) (*store.Account, error) {
+	return nil, gateway.ErrNotPaired
+}
+func (noGateway) ReplaceAgentKey(context.Context, string, string) error { return gateway.ErrNotPaired }
 
 const password = "a long enough password"
 
@@ -679,6 +683,45 @@ func TestRemovingANumberTakesItsLastFourDigits(t *testing.T) {
 	alice.post("/accounts/"+acct.ID+"/delete", url.Values{"confirm": {"0999"}})
 	if !removed() {
 		t.Fatal("not removed with the right digits")
+	}
+}
+
+// An agent connected with an API key has no number: it shows by name,
+// with what it cannot do, and disconnects without typing digits. The page
+// never offers to make it "personal", and its agent is never told to send
+// it a /link code.
+func TestAgentAPIAccountOnThePanel(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	alice := f.login(t, "alice@example.com")
+	agentID := alice.createAgent("helper")
+	acct := &store.Account{UserID: f.users["alice@example.com"].ID, PushName: "Muse", Status: store.AccountLoggedOut,
+		FallbackAgentID: agentID, Transport: store.TransportAgentAPI}
+	f.store.CreateAccount(ctx, acct)
+	_, body := alice.get("/accounts")
+	for _, want := range []string{"Muse", "Key rejected", "not end-to-end encrypted", `action="/accounts/` + acct.ID + `/key"`, `id="connect-agent"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("accounts page lacks %q", want)
+		}
+	}
+	if strings.Contains(body, `action="/accounts/`+acct.ID+`/kind"`) {
+		t.Error("offers to change whose an agent is")
+	}
+	if _, body := alice.get("/agents/" + agentID); strings.Contains(body, "send it to <strong class=\"copy\">+</strong>") {
+		t.Error("the link instructions name an empty number")
+	}
+	if code, _ := alice.post("/accounts/"+acct.ID+"/kind", url.Values{"kind": {"personal"}}); code != http.StatusBadRequest {
+		t.Errorf("kind change answered %d", code)
+	}
+	// The stand-in gateway refuses every key; the page says so.
+	alice.post("/accounts/agent", url.Values{"key": {"k"}, "agent": {agentID}})
+	if _, body := alice.get("/accounts"); !strings.Contains(body, "Could not connect the agent") {
+		t.Error("a failed connect did not say so")
+	}
+	alice.post("/accounts/"+acct.ID+"/delete", nil)
+	log, _ := f.store.AuditLog(ctx, 50)
+	if len(log) == 0 || log[0].Action != "account.remove" {
+		t.Fatal("disconnecting needs no digits, but nothing was removed")
 	}
 }
 

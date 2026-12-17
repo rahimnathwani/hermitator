@@ -57,7 +57,8 @@
 <div class="codebox"><code>/link {{.LinkCode}}</code><button type="button" class="ghost icon-only small" data-copy="/link {{.LinkCode}}" title="Copy" aria-label="Copy the link command">{{icon "copy"}}</button></div>
 <ul class="how">
   {{range .Accounts}}
-  {{if .Personal}}
+  {{if .AgentAPI}}
+  {{else if .Personal}}
   <li>On your own number <strong>+{{.Phone}}</strong>, send it in <em>Message yourself</em> or in any chat you want the agent in.</li>
   {{else}}
   <li>From your own WhatsApp, send it to <strong class="copy">+{{.Phone}}</strong>, or in a group that includes that number.</li>
