@@ -479,17 +479,19 @@ Bricks streams "temporarily unavailable. Please retry."), so when a turn
 settles on an error that says to try again, and pi did not already retry
 it and give up, hermitator waits and prompts pi to carry on, twice at most.
 
-pi knows nothing of Coral Bricks, so hermitator writes its entry into
-pi's `models.json` like an owner's provider, but with what pi would
-otherwise guess wrong: the million-token context window (pi assumes
-128k), a 128k output limit (pi assumes 16k, which a thinking model can
-spend before writing a word), list prices, so turns count against
-spending limits, and a map from pi's thinking levels to the efforts
-each model takes. Which models take images comes from the gateway's own
-`GET /v1/models`, which the host reads with the owner's key and keeps
-for an hour; when it cannot, every model is offered as text only. A
-provider an owner added at Coral Bricks's address is moved onto the
-built-in one when hermitator starts, key and agents with it.
+pi has no Coral Bricks provider. Coral Bricks publishes a pi extension
+for it, and hermitator ships a copy at a pinned commit in the tools
+bundle (`internal/guestfiles/pi-coralbricks-provider`, refreshed with
+`deploy/vendor-pi-coralbricks.sh`); turns on Coral Bricks load it with
+`--extension`. It reads the key from `CORALBRICKS_API_KEY`, which the
+egress proxy fills in, and takes the model list, limits and prices from
+the gateway's `GET /v1/models`, so spending limits see real costs. Each
+turn pins its settings to Chat Completions: on the Responses API the
+gateway turns an image in a tool result into its base64 text, which the
+model cannot see and which is billed a token per byte or so, so one
+screenshot can fill the million-token window. A provider an owner added
+at Coral Bricks's address is moved onto the built-in one when hermitator
+starts, key and agents with it.
 
 **Antigravity** (Google's CLI) runs as `agy acp --dangerously-skip-permissions`,
 an Agent Client Protocol server spoken to over stdin and stdout

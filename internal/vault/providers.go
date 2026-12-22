@@ -105,12 +105,13 @@ func (v *Vault) ownProviders(ctx context.Context, userID string, c *Credentials)
 		}
 	}
 	extra, _ := v.store.AllExtraModels(ctx, userID)
-	var coral []piModel
+	// Coral Bricks' pi extension registers its models and reads the key
+	// from the environment; the harness loads it for turns on it.
 	if key := v.Secret(ctx, userID, store.SecretCoralBricksKey); key != "" {
 		c.Env[CoralBricksKeyEnv] = key
-		coral = v.coralBricksModels(ctx, key)
+		c.Files = append(c.Files, turn.File{Path: CoralBricksSettingsPath, Content: coralBricksSettings})
 	}
-	c.Files = append(c.Files, piModelsFile(keyed, extra, coral))
+	c.Files = append(c.Files, piModelsFile(keyed, extra))
 	return keyed
 }
 
@@ -121,9 +122,7 @@ func (v *Vault) ownProviders(ctx context.Context, userID string, c *Credentials)
 // A model added to one of hermitator's providers goes under pi's own name
 // for it, with no base URL: pi takes it, and anything else unset, from a
 // model it lists there on the same API.
-//
-// coral are Coral Bricks' models, nil without a key for it.
-func piModelsFile(providers []*store.Provider, extra map[string]*store.ExtraModels, coral []piModel) turn.File {
+func piModelsFile(providers []*store.Provider, extra map[string]*store.ExtraModels) turn.File {
 	type model = piModel
 	type provider struct {
 		BaseURL string  `json:"baseUrl,omitempty"`
@@ -151,13 +150,9 @@ func piModelsFile(providers []*store.Provider, extra map[string]*store.ExtraMode
 		}
 		doc.Providers[catalog.CustomProvider(p.Name)] = e
 	}
-	if coral != nil {
-		doc.Providers[catalog.ProviderCoralBricks] = provider{BaseURL: catalog.CoralBricksBaseURL, API: store.APIResponses,
-			APIKey: "$" + CoralBricksKeyEnv, Models: coral}
-	}
 	for id, x := range extra {
 		if id == catalog.ProviderCoralBricks {
-			continue // its models come from its own list
+			continue // its extension lists them
 		}
 		var e provider
 		for _, m := range x.Models {

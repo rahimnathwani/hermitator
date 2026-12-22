@@ -33,8 +33,9 @@ var DefaultModels = map[string]string{
 }
 
 // HostProviders are the providers in DefaultModels that pi has no entry
-// for: it learns of them from the models.json hermitator sends each turn.
-var HostProviders = map[string]bool{"coralbricks": true}
+// for: an extension hermitator ships in the tools bundle, under lib,
+// adds each one for the turns that use it.
+var HostProviders = map[string]string{"coralbricks": "pi-coralbricks-provider/index.ts"}
 
 // Run executes one turn and reports it through emit. It returns an error
 // only when the harness could not run at all; a turn that ran and failed

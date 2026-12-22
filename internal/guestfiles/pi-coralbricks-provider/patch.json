@@ -1,0 +1,51 @@
+{
+  "deepseek-v4.1-flash": {
+    "name": "DeepSeek V4.1 Flash Standard",
+    "reasoning": true,
+    "input": ["text", "image"],
+    "thinkingLevelMap": { "off": "none", "minimal": null, "low": "low", "medium": null, "high": "high", "xhigh": null, "max": "max" },
+    "compat": { "supportsReasoningEffort": true, "thinkingFormat": "openai" }
+  },
+  "deepseek-v4.1-flash-fast": {
+    "name": "DeepSeek V4.1 Flash Fast",
+    "reasoning": true,
+    "input": ["text", "image"],
+    "thinkingLevelMap": { "off": "none", "minimal": null, "low": "low", "medium": null, "high": "high", "xhigh": null, "max": "max" },
+    "compat": { "supportsReasoningEffort": true, "thinkingFormat": "openai" }
+  },
+  "deepseek-v4.1-flash-value": {
+    "name": "DeepSeek V4.1 Flash Value",
+    "reasoning": true,
+    "input": ["text", "image"],
+    "thinkingLevelMap": { "off": "none", "minimal": null, "low": "low", "medium": null, "high": "high", "xhigh": null, "max": "max" },
+    "compat": { "supportsReasoningEffort": true, "thinkingFormat": "openai" }
+  },
+  "amazon-ergo-1.0-value": {
+    "name": "Amazon Ergo 1.0 Value",
+    "reasoning": true,
+    "input": ["text"],
+    "thinkingLevelMap": { "off": "none", "minimal": null, "low": null, "medium": null, "high": "high", "xhigh": null, "max": null },
+    "compat": { "supportsReasoningEffort": true, "thinkingFormat": "openai" }
+  },
+  "deepseek-v4.1-flash-abliterated": {
+    "name": "DeepSeek V4.1 Flash Abliterated",
+    "reasoning": true,
+    "input": ["text", "image"],
+    "thinkingLevelMap": { "off": "none", "minimal": null, "low": "low", "medium": null, "high": "high", "xhigh": null, "max": "max" },
+    "compat": { "supportsReasoningEffort": true, "thinkingFormat": "openai" }
+  },
+  "deepseek-v4.1-flash-abliterated-value": {
+    "name": "DeepSeek V4.1 Flash Abliterated Value",
+    "reasoning": true,
+    "input": ["text", "image"],
+    "thinkingLevelMap": { "off": "none", "minimal": null, "low": "low", "medium": null, "high": "high", "xhigh": null, "max": "max" },
+    "compat": { "supportsReasoningEffort": true, "thinkingFormat": "openai" }
+  },
+  "amazon-ergo-1.0": {
+    "name": "Amazon Ergo 1.0 Standard",
+    "reasoning": true,
+    "input": ["text"],
+    "thinkingLevelMap": { "off": "none", "minimal": null, "low": null, "medium": null, "high": "high", "xhigh": null, "max": null },
+    "compat": { "supportsReasoningEffort": true, "thinkingFormat": "openai" }
+  }
+}

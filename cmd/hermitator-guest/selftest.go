@@ -115,12 +115,12 @@ func claudeTurnOK(events []turn.Event) error {
 
 // checkPiTurns runs a turn for each of pi's providers hermitator has a
 // default model for, so a model pi no longer knows is caught too. Those
-// hermitator describes to pi itself are left out: without the models.json
-// a turn brings, pi has never heard of them.
+// an extension of hermitator's adds are left out: they need the user's
+// key, which a self-test does not have.
 func checkPiTurns(ctx context.Context) error {
 	providers := make([]string, 0, len(harness.DefaultModels))
 	for p := range harness.DefaultModels {
-		if !harness.HostProviders[p] {
+		if _, host := harness.HostProviders[p]; !host {
 			providers = append(providers, p)
 		}
 	}

@@ -366,6 +366,21 @@ func TestPiRetriesTransientErrors(t *testing.T) {
 	}
 }
 
+// pi has no Coral Bricks provider: turns on it load the extension that
+// adds one from the tools bundle, and other turns do not.
+func TestPiLoadsCoralBricksExtension(t *testing.T) {
+	t.Setenv("HERMITATOR_TOOLS", "/tools")
+	args, _ := fake(t, "HERMITATOR_PI_BIN", "pi-turn.jsonl")
+	run(t, &turn.Request{Harness: turn.Pi, Provider: "coralbricks", Model: "deepseek-v4.1-flash-value", Prompt: "hi"})
+	if !strings.Contains(args(), "--extension\n/tools/lib/pi-coralbricks-provider/index.ts\n--provider\ncoralbricks\n") {
+		t.Fatalf("pi args:\n%s", args())
+	}
+	run(t, &turn.Request{Harness: turn.Pi, Provider: "deepseek", Prompt: "hi"})
+	if strings.Contains(args(), "--extension") {
+		t.Fatalf("pi args for another provider:\n%s", args())
+	}
+}
+
 // A fork runs in a copy of the session, which Discard deletes afterwards.
 func TestForkAndDiscard(t *testing.T) {
 	home := t.TempDir()
@@ -431,10 +446,12 @@ func TestPiModelsKeepsAFileItCannotRead(t *testing.T) {
 
 func TestPiModelsReplacesTheHostsEntries(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "models.json")
-	// An earlier turn left a user's provider and models added to
-	// OpenCode Go; the agent added ollama itself.
+	// An earlier turn left a user's provider, models added to OpenCode Go
+	// and the Coral Bricks entry hermitator wrote before its extension
+	// took over; the agent added ollama itself.
 	os.WriteFile(path, []byte(`{"providers":{"ollama":{"baseUrl":"http://localhost:11434/v1"},
-		"custom-gone":{"baseUrl":"https://gone.example.com/v1"},"opencode-go":{"models":[{"id":"removed-model"}]}}}`), 0o600)
+		"custom-gone":{"baseUrl":"https://gone.example.com/v1"},"opencode-go":{"models":[{"id":"removed-model"}]},
+		"coralbricks":{"baseUrl":"https://inference.coralbricks.ai/v1","api":"openai-responses"}}}`), 0o600)
 	got := mergePiModels(path, `{"providers":{}}`)
 	var doc struct{ Providers map[string]json.RawMessage }
 	if err := json.Unmarshal([]byte(got), &doc); err != nil {

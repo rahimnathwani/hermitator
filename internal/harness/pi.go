@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -195,6 +196,9 @@ func piArgs(req *turn.Request) (args []string, sessionID string) {
 	model := req.Model
 	if model == "" {
 		model = DefaultModels[req.Provider]
+	}
+	if ext, ok := HostProviders[req.Provider]; ok {
+		args = append(args, "--extension", filepath.Join(Getenv("HERMITATOR_TOOLS", turn.ToolsDir), "lib", ext))
 	}
 	if req.Provider != "" && model != "" {
 		args = append(args, "--provider", req.Provider)

@@ -27,7 +27,6 @@ type Vault struct {
 
 	egress egressCache
 	codex  codexState
-	coral  coralCache
 }
 
 // New returns a vault. egressKey is empty when the egress proxy is off.

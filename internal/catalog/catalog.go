@@ -65,8 +65,8 @@ const smallCatalog = 12
 func PiChoices(provider string, known, extra []string) (suggested, all []string) {
 	provider = ProviderOrDefault(provider)
 	if provider == ProviderCoralBricks && known == nil {
-		// pi does not know it; hermitator does.
-		known = coralBricksIDs()
+		// pi's own catalogue does not have it; its extension does.
+		known = slices.Clone(CoralBricksModels)
 	}
 	switch {
 	case known != nil && len(known) <= smallCatalog:
