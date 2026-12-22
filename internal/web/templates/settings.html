@@ -193,6 +193,31 @@
     </div>
   </div>
 
+  <div class="setting" id="coralbricks">
+    <div class="about">
+      <h3>Coral Bricks {{if $d.CoralBricks.IsZero}}<span class="badge">Not set</span>{{else}}<span class="badge ok">Saved {{ago $d.CoralBricks}}</span>{{end}}</h3>
+      <p>An API key from coralbricks.ai, for pi agents: DeepSeek, Qwen and Amazon Ergo models with a million-token context, priced per token. Its own list says which models take images.</p>
+    </div>
+    <div class="control">
+      <div class="form-row">
+      <form method="post" action="/settings/secret" class="inline-form">
+        <input type="hidden" name="field" value="coralbricks">
+        <input type="password" name="value" placeholder="cb_…" autocomplete="off" aria-label="Coral Bricks API key">
+        <button>{{if $d.CoralBricks.IsZero}}Save{{else}}Replace{{end}}</button>
+      </form>
+      {{if not $d.CoralBricks.IsZero}}
+      <form method="post" action="/settings/secret" data-confirm="Remove key" data-confirm-title="Remove your Coral Bricks key?">
+        <input type="hidden" name="field" value="coralbricks"><input type="hidden" name="remove" value="1">
+        <template data-confirm-body>
+          <p>{{with (index $d.Uses "coralbricks")}}{{join . ", "}} cannot answer{{else}}No agent uses it right now, but pi agents on Coral Bricks cannot run{{end}} until you save a key again.</p>
+        </template>
+        <button class="danger icon-only" title="Remove key" aria-label="Remove key">{{icon "trash"}}</button>
+      </form>
+      {{end}}
+      </div>
+    </div>
+  </div>
+
   <div class="setting" id="providers">
     <div class="about">
       <h3>Your own providers</h3>

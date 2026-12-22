@@ -109,7 +109,7 @@ var envName = regexp.MustCompile(`^[A-Z_][A-Z0-9_]{0,63}$`)
 
 // reservedEnv are variables hermitator or the harnesses set themselves.
 var reservedEnv = []string{"PATH", "HOME", "TZ", "USER", "SHELL", "PWD", "LANG", "IS_SANDBOX", "DISABLE_AUTOUPDATER",
-	"GH_TOKEN", "GITHUB_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "DEEPSEEK_API_KEY", "OPENROUTER_API_KEY", "OPENCODE_API_KEY"}
+	"GH_TOKEN", "GITHUB_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "DEEPSEEK_API_KEY", "OPENROUTER_API_KEY", "OPENCODE_API_KEY", "CORALBRICKS_API_KEY"}
 
 func reserved(name string) bool {
 	for _, prefix := range []string{"HERMITATOR_", "ANTHROPIC_", "CLAUDE_", "GIT_", "LD_", "NODE_OPTIONS", "PI_"} {

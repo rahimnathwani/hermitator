@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/rahimnathwani/hermitator/internal/catalog"
 	"github.com/rahimnathwani/hermitator/internal/egress"
 	"github.com/rahimnathwani/hermitator/internal/store"
 	"github.com/rahimnathwani/hermitator/internal/turn"
@@ -29,6 +30,7 @@ var builtinCredentials = []builtinCredential{
 	{store.SecretDeepSeekKey, []string{"DEEPSEEK_API_KEY"}, "sk-", []string{"api.deepseek.com"}},
 	{store.SecretOpenRouterKey, []string{"OPENROUTER_API_KEY"}, "sk-or-v1-", []string{"openrouter.ai"}},
 	{store.SecretOpenCodeGoKey, []string{"OPENCODE_API_KEY"}, "sk-", []string{"opencode.ai"}},
+	{store.SecretCoralBricksKey, []string{CoralBricksKeyEnv}, "cb_", []string{catalog.CoralBricksHost}},
 	{store.SecretGitHubToken, []string{"GH_TOKEN", "GITHUB_TOKEN"}, "gho_", []string{"github.com", "api.github.com", "uploads.github.com", "codeload.github.com"}},
 }
 

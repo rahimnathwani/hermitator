@@ -29,7 +29,12 @@ var DefaultModels = map[string]string{
 	"deepseek":     "deepseek-v4-pro",
 	"openrouter":   "~anthropic/claude-sonnet-latest",
 	"opencode-go":  "kimi-k3.1-pro",
+	"coralbricks":  "deepseek-v4.1-flash",
 }
+
+// HostProviders are the providers in DefaultModels that pi has no entry
+// for: it learns of them from the models.json hermitator sends each turn.
+var HostProviders = map[string]bool{"coralbricks": true}
 
 // Run executes one turn and reports it through emit. It returns an error
 // only when the harness could not run at all; a turn that ran and failed

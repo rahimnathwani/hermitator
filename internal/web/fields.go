@@ -158,13 +158,15 @@ func (s *Server) ready(ctx context.Context, userID string) map[string]bool {
 	_, deepseek := times[store.SecretDeepSeekKey]
 	_, openrouter := times[store.SecretOpenRouterKey]
 	_, opencodeGo := times[store.SecretOpenCodeGoKey]
+	_, coralBricks := times[store.SecretCoralBricksKey]
 	ready := map[string]bool{
-		store.HarnessClaude:        claude,
-		store.HarnessAgy:           agy,
-		catalog.ProviderCodex:      s.Vault.HasPiProvider(ctx, userID, catalog.ProviderCodex),
-		catalog.ProviderDeepSeek:   deepseek,
-		catalog.ProviderOpenRouter: openrouter,
-		catalog.ProviderOpenCodeGo: opencodeGo,
+		store.HarnessClaude:         claude,
+		store.HarnessAgy:            agy,
+		catalog.ProviderCodex:       s.Vault.HasPiProvider(ctx, userID, catalog.ProviderCodex),
+		catalog.ProviderDeepSeek:    deepseek,
+		catalog.ProviderOpenRouter:  openrouter,
+		catalog.ProviderOpenCodeGo:  opencodeGo,
+		catalog.ProviderCoralBricks: coralBricks,
 	}
 	for name := range times {
 		if own, ok := strings.CutPrefix(name, store.SecretProviderPrefix); ok {

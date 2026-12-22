@@ -92,6 +92,10 @@ func (v *Vault) For(ctx context.Context, a *store.Agent) (Credentials, string) {
 			if opencodeGo == "" {
 				return c, "This agent uses pi with OpenCode Go, but no OpenCode Go API key is set. Add one at " + settings
 			}
+		case catalog.ProviderCoralBricks:
+			if c.Env[CoralBricksKeyEnv] == "" {
+				return c, "This agent uses pi with Coral Bricks, but no Coral Bricks API key is set. Add one at " + settings + "#coralbricks"
+			}
 		}
 	}
 	v.Extra(ctx, a, &c)

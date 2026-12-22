@@ -10,11 +10,12 @@ const (
 	SecretClaudeToken = "claude_oauth_token"
 	SecretPiAuth      = "pi_auth_json"
 	// SecretAgyToken is Antigravity's token file, refreshed in place.
-	SecretAgyToken      = "agy_oauth_token"
-	SecretDeepSeekKey   = "deepseek_api_key"
-	SecretOpenRouterKey = "openrouter_api_key"
-	SecretOpenCodeGoKey = "opencode_go_api_key"
-	SecretGitHubToken   = "github_token"
+	SecretAgyToken       = "agy_oauth_token"
+	SecretDeepSeekKey    = "deepseek_api_key"
+	SecretOpenRouterKey  = "openrouter_api_key"
+	SecretOpenCodeGoKey  = "opencode_go_api_key"
+	SecretCoralBricksKey = "coralbricks_api_key"
+	SecretGitHubToken    = "github_token"
 	// SecretEnvPrefix starts the names of secrets the user defines, which
 	// agents get as environment variables: "env:STRIPE_KEY".
 	SecretEnvPrefix = "env:"

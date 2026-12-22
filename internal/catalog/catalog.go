@@ -31,10 +31,11 @@ var (
 	// PiModels are shortcuts to a pi provider's models, for those whose
 	// catalogue is too long to offer whole; see PiChoices.
 	PiModels = map[string][]string{
-		ProviderCodex:      {"gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna", "gpt-6-astra", "gpt-5.6-terra", "gpt-5.6-sol", "gpt-5.6-luna", "gpt-5.5"},
-		ProviderDeepSeek:   {"deepseek-v4-pro", "deepseek-flash"},
-		ProviderOpenCodeGo: {"kimi-k3.1-pro", "glm-5.4", "qwen4-max", "deepseek-v4-pro", "mimo-v2.6-pro", "gpt-6-luna", "gemini-4-argon"},
-		ProviderOpenRouter: {"~anthropic/claude-sonnet-latest", "~anthropic/claude-opus-latest", "~openai/gpt-sol-latest", "~google/gemini-pro-latest", "~deepseek/deepseek-pro-latest", "~moonshotai/kimi-latest", "~z-ai/glm-latest"},
+		ProviderCodex:       {"gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna", "gpt-6-astra", "gpt-5.6-terra", "gpt-5.6-sol", "gpt-5.6-luna", "gpt-5.5"},
+		ProviderDeepSeek:    {"deepseek-v4-pro", "deepseek-flash"},
+		ProviderCoralBricks: {"deepseek-v4.1-flash", "deepseek-v4.1-flash-value", "deepseek-v4.1-flash-fast", "qwen4-35b-a3b", "qwen4-35b-a3b-value", "amazon-ergo-1.0"},
+		ProviderOpenCodeGo:  {"kimi-k3.1-pro", "glm-5.4", "qwen4-max", "deepseek-v4-pro", "mimo-v2.6-pro", "gpt-6-luna", "gemini-4-argon"},
+		ProviderOpenRouter:  {"~anthropic/claude-sonnet-latest", "~anthropic/claude-opus-latest", "~openai/gpt-sol-latest", "~google/gemini-pro-latest", "~deepseek/deepseek-pro-latest", "~moonshotai/kimi-latest", "~z-ai/glm-latest"},
 	}
 )
 
@@ -63,6 +64,10 @@ const smallCatalog = 12
 // release: a pi with a new model reaches an agent with its image.
 func PiChoices(provider string, known, extra []string) (suggested, all []string) {
 	provider = ProviderOrDefault(provider)
+	if provider == ProviderCoralBricks && known == nil {
+		// pi does not know it; hermitator does.
+		known = coralBricksIDs()
+	}
 	switch {
 	case known != nil && len(known) <= smallCatalog:
 		// Newest first, near enough: "gpt-6.2-sol" sorts after "gpt-6.1-sol".
@@ -132,6 +137,7 @@ var PiProviders = []Provider{
 	{ID: ProviderDeepSeek, Name: "DeepSeek API", Short: "DeepSeek", DefaultModel: harness.DefaultModels[ProviderDeepSeek]},
 	{ID: ProviderOpenRouter, Name: "OpenRouter API", Short: "OpenRouter", DefaultModel: harness.DefaultModels[ProviderOpenRouter]},
 	{ID: ProviderOpenCodeGo, Name: "OpenCode Go subscription", Short: "OpenCode Go", DefaultModel: harness.DefaultModels[ProviderOpenCodeGo]},
+	{ID: ProviderCoralBricks, Name: "Coral Bricks API", Short: "Coral Bricks", DefaultModel: harness.DefaultModels[ProviderCoralBricks]},
 }
 
 // ProviderName is a pi provider's short name, or a user's provider's own.

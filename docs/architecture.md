@@ -474,6 +474,18 @@ it leaves the model a few output tokens, and every turn ends that way
 until `/new`; the note says so, and for a provider of the owner's with
 no context window set, that pi assumed 128k tokens.
 
+pi knows nothing of Coral Bricks, so hermitator writes its entry into
+pi's `models.json` like an owner's provider, but with what pi would
+otherwise guess wrong: the million-token context window (pi assumes
+128k), a 128k output limit (pi assumes 16k, which a thinking model can
+spend before writing a word), list prices, so turns count against
+spending limits, and a map from pi's thinking levels to the efforts
+each model takes. Which models take images comes from the gateway's own
+`GET /v1/models`, which the host reads with the owner's key and keeps
+for an hour; when it cannot, every model is offered as text only. A
+provider an owner added at Coral Bricks's address is moved onto the
+built-in one when hermitator starts, key and agents with it.
+
 **Antigravity** (Google's CLI) runs as `agy acp --dangerously-skip-permissions`,
 an Agent Client Protocol server spoken to over stdin and stdout
 (`internal/harness/agy.go`). It differs from the other two in ways the
@@ -562,7 +574,7 @@ answered.
 | Claude subscription | `claude setup-token`, run inside a sandbox from the panel, or pasted in | `CLAUDE_CODE_OAUTH_TOKEN` |
 | ChatGPT subscription | Device-code login, run inside a sandbox by pi's own code | `~/.pi/agent/auth.json`, synced back when pi refreshes it |
 | Google account, for Antigravity | `agy acp --login`, run inside a sandbox from the panel (`internal/guestfiles/agy-login.py`) | `~/.gemini/antigravity-cli/antigravity-oauth-token`, synced back when agy refreshes it; not offered with the egress proxy on, which cannot yet stand in for it |
-| DeepSeek, OpenRouter, OpenCode Go | Pasted into the panel | `DEEPSEEK_API_KEY`, `OPENROUTER_API_KEY`, `OPENCODE_API_KEY` |
+| DeepSeek, OpenRouter, OpenCode Go, Coral Bricks | Pasted into the panel | `DEEPSEEK_API_KEY`, `OPENROUTER_API_KEY`, `OPENCODE_API_KEY`, `CORALBRICKS_API_KEY` |
 | The user's own providers | Base URL, API, models and key entered in the panel | `HERMITATOR_PROVIDER_<NAME>_KEY`, named by the provider's entry in `~/.pi/agent/models.json` |
 | GitHub | `gh auth token` or a fine-grained token, checked against GitHub when saved | `GH_TOKEN` and `GITHUB_TOKEN`, plus a git credential helper set through `GIT_CONFIG_*`, so git over https uses it without it touching the disk |
 | The user's own secrets | Name and value in the panel | An environment variable of that name; the agent's instructions list the names |

@@ -43,7 +43,7 @@ func (v *Vault) Providers(ctx context.Context, userID string, known func(provide
 // SaveExtraModels replaces the models a user added to one of hermitator's
 // pi providers, from a Models box; an empty one removes them.
 func (v *Vault) SaveExtraModels(ctx context.Context, userID, provider, text string) error {
-	if !slices.ContainsFunc(catalog.PiProviders, func(p catalog.Provider) bool { return p.ID == provider }) {
+	if provider == catalog.ProviderCoralBricks || !slices.ContainsFunc(catalog.PiProviders, func(p catalog.Provider) bool { return p.ID == provider }) {
 		return fmt.Errorf("no such provider")
 	}
 	models, apis, err := catalog.ParseModels(text, "")
@@ -105,7 +105,12 @@ func (v *Vault) ownProviders(ctx context.Context, userID string, c *Credentials)
 		}
 	}
 	extra, _ := v.store.AllExtraModels(ctx, userID)
-	c.Files = append(c.Files, piModelsFile(keyed, extra))
+	var coral []piModel
+	if key := v.Secret(ctx, userID, store.SecretCoralBricksKey); key != "" {
+		c.Env[CoralBricksKeyEnv] = key
+		coral = v.coralBricksModels(ctx, key)
+	}
+	c.Files = append(c.Files, piModelsFile(keyed, extra, coral))
 	return keyed
 }
 
@@ -116,15 +121,10 @@ func (v *Vault) ownProviders(ctx context.Context, userID string, c *Credentials)
 // A model added to one of hermitator's providers goes under pi's own name
 // for it, with no base URL: pi takes it, and anything else unset, from a
 // model it lists there on the same API.
-func piModelsFile(providers []*store.Provider, extra map[string]*store.ExtraModels) turn.File {
-	type model struct {
-		ID            string   `json:"id"`
-		API           string   `json:"api,omitempty"`
-		BaseURL       string   `json:"baseUrl,omitempty"`
-		Reasoning     bool     `json:"reasoning,omitempty"`
-		Input         []string `json:"input,omitempty"`
-		ContextWindow int      `json:"contextWindow,omitempty"`
-	}
+//
+// coral are Coral Bricks' models, nil without a key for it.
+func piModelsFile(providers []*store.Provider, extra map[string]*store.ExtraModels, coral []piModel) turn.File {
+	type model = piModel
 	type provider struct {
 		BaseURL string  `json:"baseUrl,omitempty"`
 		API     string  `json:"api,omitempty"`
@@ -151,7 +151,14 @@ func piModelsFile(providers []*store.Provider, extra map[string]*store.ExtraMode
 		}
 		doc.Providers[catalog.CustomProvider(p.Name)] = e
 	}
+	if coral != nil {
+		doc.Providers[catalog.ProviderCoralBricks] = provider{BaseURL: catalog.CoralBricksBaseURL, API: store.APIResponses,
+			APIKey: "$" + CoralBricksKeyEnv, Models: coral}
+	}
 	for id, x := range extra {
+		if id == catalog.ProviderCoralBricks {
+			continue // its models come from its own list
+		}
 		var e provider
 		for _, m := range x.Models {
 			// Models new enough that pi does not list them nearly all think;

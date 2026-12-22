@@ -21,6 +21,7 @@ var secretFields = map[string]string{
 	"deepseek":    store.SecretDeepSeekKey,
 	"openrouter":  store.SecretOpenRouterKey,
 	"opencode-go": store.SecretOpenCodeGoKey,
+	"coralbricks": store.SecretCoralBricksKey,
 }
 
 func (s *Server) settingsPage(w http.ResponseWriter, r *http.Request, v *viewer) {
@@ -68,6 +69,7 @@ func (s *Server) settingsPage(w http.ResponseWriter, r *http.Request, v *viewer)
 		"DeepSeek":    times[store.SecretDeepSeekKey],
 		"OpenRouter":  times[store.SecretOpenRouterKey],
 		"OpenCodeGo":  times[store.SecretOpenCodeGoKey],
+		"CoralBricks": times[store.SecretCoralBricksKey],
 		"Codex":       s.Vault.HasPiProvider(ctx, v.User.ID, catalog.ProviderCodex),
 		"CodexSince":  times[store.SecretPiAuth],
 		"HasAgents":   len(agents) > 0,

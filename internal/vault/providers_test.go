@@ -87,7 +87,7 @@ func TestModelsFileGivesAModelItsOwnAPI(t *testing.T) {
 			Models       []struct{ ID, API, BaseURL string }
 		}
 	}
-	if err := json.Unmarshal([]byte(piModelsFile([]*store.Provider{p}, nil).Content), &doc); err != nil {
+	if err := json.Unmarshal([]byte(piModelsFile([]*store.Provider{p}, nil, nil).Content), &doc); err != nil {
 		t.Fatal(err)
 	}
 	e := doc.Providers["custom-commandcode"]

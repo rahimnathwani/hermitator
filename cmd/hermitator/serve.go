@@ -90,6 +90,10 @@ func serve() error {
 	}
 
 	vlt := vault.New(st, box, egressKey, cfg.PublicURL, log)
+	// Before any agent runs, so none starts a turn on the provider it leaves.
+	if err := vlt.AdoptCoralBricks(ctx); err != nil {
+		log.Warn("moving Coral Bricks providers to the built-in one", "err", err)
+	}
 	mgr := orchestrator.New(orchestrator.Config{
 		AgentsDir:       cfg.AgentsDir(),
 		Images:          images,

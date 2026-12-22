@@ -94,6 +94,7 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request, v *viewer) {
 	_, hasDeepSeek := secrets[store.SecretDeepSeekKey]
 	_, hasOpenRouter := secrets[store.SecretOpenRouterKey]
 	_, hasOpenCodeGo := secrets[store.SecretOpenCodeGoKey]
+	_, hasCoralBricks := secrets[store.SecretCoralBricksKey]
 	hasOwn := false
 	for name := range secrets {
 		hasOwn = hasOwn || strings.HasPrefix(name, store.SecretProviderPrefix)
@@ -106,7 +107,7 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request, v *viewer) {
 		}
 	}
 	done := 0
-	for _, ok := range []bool{len(accounts) > 0, hasClaude || hasPi || hasDeepSeek || hasOpenRouter || hasOpenCodeGo || hasOwn, len(agents) > 0, linked} {
+	for _, ok := range []bool{len(accounts) > 0, hasClaude || hasPi || hasDeepSeek || hasOpenRouter || hasOpenCodeGo || hasCoralBricks || hasOwn, len(agents) > 0, linked} {
 		if ok {
 			done++
 		}
@@ -120,12 +121,12 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request, v *viewer) {
 		"CanCreate":   len(agents) < v.User.MaxAgents,
 		"MaxAgents":   v.User.MaxAgents,
 		"HasAccount":  len(accounts) > 0,
-		"HasModel":    hasClaude || hasPi || hasDeepSeek || hasOpenRouter || hasOpenCodeGo || hasOwn,
+		"HasModel":    hasClaude || hasPi || hasDeepSeek || hasOpenRouter || hasOpenCodeGo || hasCoralBricks || hasOwn,
 		"HasAgent":    len(agents) > 0,
 		"HasLink":     linked,
 		"ShowGuide":   len(accounts) == 0 || len(agents) == 0 || !linked,
 		"HasClaude":   hasClaude,
-		"HasAnyPiKey": hasPi || hasDeepSeek || hasOpenRouter || hasOpenCodeGo || hasOwn,
+		"HasAnyPiKey": hasPi || hasDeepSeek || hasOpenRouter || hasOpenCodeGo || hasCoralBricks || hasOwn,
 	})
 }
 
