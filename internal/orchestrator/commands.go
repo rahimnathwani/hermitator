@@ -22,6 +22,7 @@ var commandAliases = map[string]string{
 	"listen":   "listen",
 	"model":    "model",
 	"effort":   "effort",
+	"provider": "provider",
 	"once":     "once",
 	"switch":   "switch",
 	"help":     "help",
@@ -168,6 +169,7 @@ const helpText = `*hermitator commands*
 /model: the usual models, numbered; /model N or /model NAME switches (/model default to reset)
 /effort [LEVEL]: show or change how hard it thinks
 /once [MODEL] [EFFORT]: MESSAGE: use them for one message only
+/provider: pi's providers you have a key for, numbered; /provider N or /provider NAME switches
 /switch claude|pi|agy: change harness
 /upgrade: move the agent to the newest image, keeping its files; /upgrade all for all your agents
 

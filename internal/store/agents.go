@@ -208,6 +208,12 @@ func (s *Store) SetAgentModel(ctx context.Context, id, model, effort string) err
 	return affected(s.db.ExecContext(ctx, `UPDATE agents SET model = ?, effort = ? WHERE id = ?`, model, effort, id))
 }
 
+// SetAgentProvider sets the pi provider an agent's turns use, and the
+// model with it, since model names rarely carry over between providers.
+func (s *Store) SetAgentProvider(ctx context.Context, id, provider, model string) error {
+	return affected(s.db.ExecContext(ctx, `UPDATE agents SET pi_provider = ?, model = ? WHERE id = ?`, provider, model, id))
+}
+
 // SetAgentImage repins an agent to another image version.
 func (s *Store) SetAgentImage(ctx context.Context, id, image string) error {
 	return affected(s.db.ExecContext(ctx, `UPDATE agents SET image = ? WHERE id = ?`, image, id))

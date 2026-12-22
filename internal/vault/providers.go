@@ -40,6 +40,28 @@ func (v *Vault) Providers(ctx context.Context, userID string, known func(provide
 	return out
 }
 
+// Ready says which of Claude Code, Antigravity and the pi providers a
+// user has a login or key for, keyed by harness or pi provider ID.
+func (v *Vault) Ready(ctx context.Context, userID string) map[string]bool {
+	times, _ := v.store.SecretTimes(ctx, userID)
+	has := func(name string) bool { _, ok := times[name]; return ok }
+	ready := map[string]bool{
+		store.HarnessClaude:         has(store.SecretClaudeToken),
+		store.HarnessAgy:            has(store.SecretAgyToken),
+		catalog.ProviderCodex:       v.HasPiProvider(ctx, userID, catalog.ProviderCodex),
+		catalog.ProviderDeepSeek:    has(store.SecretDeepSeekKey),
+		catalog.ProviderOpenRouter:  has(store.SecretOpenRouterKey),
+		catalog.ProviderOpenCodeGo:  has(store.SecretOpenCodeGoKey),
+		catalog.ProviderCoralBricks: has(store.SecretCoralBricksKey),
+	}
+	for name := range times {
+		if own, ok := strings.CutPrefix(name, store.SecretProviderPrefix); ok {
+			ready[catalog.CustomProvider(own)] = true
+		}
+	}
+	return ready
+}
+
 // SaveExtraModels replaces the models a user added to one of hermitator's
 // pi providers, from a Models box; an empty one removes them.
 func (v *Vault) SaveExtraModels(ctx context.Context, userID, provider, text string) error {

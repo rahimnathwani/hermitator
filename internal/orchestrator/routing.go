@@ -353,6 +353,8 @@ func (m *Manager) command(ctx context.Context, acct *store.Account, agentID stri
 		m.modelCommand(ctx, ag, cmd.Arg, reply)
 	case "effort":
 		m.effortCommand(ctx, ag, cmd.Arg, reply)
+	case "provider":
+		m.providerCommand(ctx, acct, ag, cmd.Arg, reply)
 	case "once":
 		return m.onceCommand(ctx, ag, msg, cmd.Arg, reply)
 	case "switch":

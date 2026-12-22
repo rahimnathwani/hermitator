@@ -3,7 +3,7 @@
 {{template "agent-head" $d}}
 <div class="narrow">
 <section class="card">
-  <div class="card-head"><div><h2>Settings</h2><p>Model and effort apply from the next message; in the chat, <code>/model</code> and <code>/effort</code> change them too.</p></div></div>
+  <div class="card-head"><div><h2>Settings</h2><p>Model and effort apply from the next message; in the chat, <code>/model</code>, <code>/effort</code> and, for pi, <code>/provider</code> change them too.</p></div></div>
   <form method="post" action="/agents/{{$a.ID}}/settings" class="settings" data-track
         data-confirm="Switch and save" data-confirm-title="Switch {{$a.Name}} to another harness?" data-confirm-when='input[name="harness"]:checked:not([checked])'>
     <template data-confirm-body>

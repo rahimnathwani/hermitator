@@ -52,6 +52,7 @@ way, and `/help COMMAND` shows one.
 |---|---|
 | `/model`, `/model 2`, `/model opus`, `/model default` | List the usual models, numbered, or change the model by number or name |
 | `/effort`, `/effort high`, `/effort default` | Show or change how hard it thinks |
+| `/provider`, `/provider 2`, `/provider coral bricks` | pi only: list the providers you have a key or login for, numbered, or switch by number or name |
 | `/once opus max: …` | Use another model or effort for this one message |
 | `/switch claude`, `/switch pi` or `/switch agy` | Change harness (Claude Code, pi or Antigravity), same workspace |
 | `/upgrade`, `/upgrade all` | Move the agent, or all of yours, to the newest image; files are kept, background processes end, and it asks first |
@@ -59,7 +60,9 @@ way, and `/help COMMAND` shows one.
 Model and effort changes apply from the next message, and the conversation
 carries on. Claude Code takes `fable`, `opus`, `sonnet`, `haiku` or a full
 model ID, with effort from `low` to `max`; pi takes its provider's models,
-with thinking from `off` to `max`. The agent's Settings tab has the same
+with thinking from `off` to `max`. `/provider` puts the model back to the
+new provider's default and keeps the conversation; if the new provider
+fails on it, `/new` starts afresh. Keys are added in the panel. The agent's Settings tab has the same
 choices, and its Overview shows which model each turn actually ran on.
 
 ## This chat
