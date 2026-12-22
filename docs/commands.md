@@ -42,7 +42,7 @@ way, and `/help COMMAND` shows one.
 |---|---|
 | `/new` | Start a fresh conversation in this chat; files are kept (alias `/clear`) |
 | `/compact` | Summarise this conversation now, so the next messages re-read less |
-| `/sessions`, `/resume N` | Past conversations, and going back to one (`/new` keeps them) |
+| `/sessions`, `/resume N` | Past conversations, with what each cost at API prices, and going back to one (`/new` keeps them) |
 | `/fork` | Branch the next message off this conversation (Claude Code) |
 | `/history on`, `/history off` | Keep this chat's messages, everyone's, in a file the agent can search |
 

@@ -23,6 +23,7 @@ func (m *Manager) sessionsCommand(ctx context.Context, ag *store.Agent, k store.
 	th, _ := m.store.Thread(ctx, k)
 	loc := m.location(ctx, ag)
 	var b strings.Builder
+	priced := false
 	fmt.Fprintf(&b, "*%s's conversations*\n", ag.Name)
 	for i, s := range list {
 		current := ""
@@ -34,10 +35,26 @@ func (m *Manager) sessionsCommand(ctx context.Context, ag *store.Agent, k store.
 			other = ", " + harnessName(s.Harness)
 		}
 		first := clip(strings.Join(strings.Fields(s.FirstPrompt), " "), 70)
-		fmt.Fprintf(&b, "\n%d.%s %s\n    %s, %d turn%s%s", i+1, current, first, s.LastAt.In(loc).Format("2 Jan 15:04"), s.Turns, plural(s.Turns), other)
+		fmt.Fprintf(&b, "\n%d.%s %s\n    %s, %d turn%s%s%s", i+1, current, first, s.LastAt.In(loc).Format("2 Jan 15:04"), s.Turns, plural(s.Turns), sessionCost(s.CostTotal), other)
+		priced = priced || s.CostTotal > 0
 	}
 	b.WriteString("\n\n/resume N goes back to one; /fork branches off the current one.")
+	if priced {
+		b.WriteString(" Costs are at API prices, as /usage counts them.")
+	}
 	reply(b.String())
+}
+
+// sessionCost is a conversation's cost for /sessions, or nothing when
+// none was reported (a subscription that does not price its turns).
+func sessionCost(usd float64) string {
+	switch {
+	case usd <= 0:
+		return ""
+	case usd < 0.005:
+		return ", under $0.01"
+	}
+	return fmt.Sprintf(", $%.2f", usd)
 }
 
 func plural(n int) string {

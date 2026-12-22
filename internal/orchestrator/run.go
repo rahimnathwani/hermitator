@@ -705,6 +705,9 @@ func (m *Manager) accountCost(ctx context.Context, ag *store.Agent, th *store.Th
 		if sid != th.SessionID {
 			m.store.SetThreadSession(ctx, th.ThreadKey, sid)
 		}
+		if result.CostUSD > 0 {
+			m.store.AddSessionCost(ctx, ag.ID, sid, result.CostUSD)
+		}
 		return
 	}
 	total := result.CostUSD

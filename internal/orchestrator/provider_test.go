@@ -2,6 +2,8 @@ package orchestrator
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -64,5 +66,38 @@ func TestProviderCommand(t *testing.T) {
 	}
 	if got := say("/provider 1"); !strings.Contains(got, "uses DeepSeek") {
 		t.Fatalf("/provider 1 = %q", got)
+	}
+}
+
+// pi reports cost per turn, so /sessions adds a conversation's turns up.
+func TestSessionsShowPiCost(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	chat := "self@s.whatsapp.net"
+	bin := filepath.Join(t.TempDir(), "pi")
+	os.WriteFile(bin, []byte(`#!/bin/sh
+read -r line
+echo '{"type":"message_end","message":{"role":"assistant","model":"deepseek-flash","content":[{"type":"text","text":"ok"}],"usage":{"cost":{"total":0.12}}}}'
+echo '{"type":"agent_settled"}'
+cat >/dev/null
+`), 0o755)
+	t.Setenv("HERMITATOR_PI_BIN", bin)
+	e.m.vault.PutSecret(ctx, e.user.ID, store.SecretDeepSeekKey, "sk-deepseek")
+	ag, _ := e.st.Agent(ctx, e.agent.ID)
+	ag.Harness, ag.PiProvider = store.HarnessPi, catalog.ProviderDeepSeek
+	if err := e.m.UpdateAgent(ctx, ag); err != nil {
+		t.Fatal(err)
+	}
+	e.link(t, chat)
+	say := func(text string) string {
+		e.m.HandleMessage(ctx, e.msg(chat, text, true))
+		return e.rec.wait(t, "text").body
+	}
+	for _, text := range []string{"one", "two"} {
+		say(text)
+		e.idle(t)
+	}
+	if got := say("/sessions"); !strings.Contains(got, "2 turns, $0.24") || !strings.Contains(got, "API prices") {
+		t.Fatalf("/sessions = %q", got)
 	}
 }

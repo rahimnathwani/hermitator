@@ -73,6 +73,13 @@ func (s *Store) SetSessionCost(ctx context.Context, agentID, sessionID string, t
 	return err
 }
 
+// AddSessionCost adds one turn's cost to a session's total, for harnesses
+// that report cost per turn rather than for the whole session.
+func (s *Store) AddSessionCost(ctx context.Context, agentID, sessionID string, cost float64) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE agent_sessions SET cost_total = cost_total + ? WHERE agent_id = ? AND session_id = ?`, cost, agentID, sessionID)
+	return err
+}
+
 // Sessions lists the conversations an agent has had in one chat, most
 // recent first.
 func (s *Store) Sessions(ctx context.Context, k ThreadKey, limit int) ([]*Conversation, error) {

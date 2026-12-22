@@ -197,7 +197,8 @@ func TestSessionsResumeFork(t *testing.T) {
 	say("/new")
 	say("second topic")
 	e.idle(t)
-	if got := say("/sessions"); !strings.Contains(got, "1. (current) second topic") || !strings.Contains(got, "2. first topic") {
+	if got := say("/sessions"); !strings.Contains(got, "1. (current) second topic") || !strings.Contains(got, "2. first topic") ||
+		!strings.Contains(got, "1 turn, $0.") || !strings.Contains(got, "API prices") {
 		t.Fatalf("/sessions = %q", got)
 	}
 	if got := say("/resume 2"); !strings.Contains(got, "Back to: first topic") {
