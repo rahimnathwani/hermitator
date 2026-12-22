@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/rahimnathwani/hermitator/internal/catalog"
 	"github.com/rahimnathwani/hermitator/internal/ids"
 	"github.com/rahimnathwani/hermitator/internal/im"
 	"github.com/rahimnathwani/hermitator/internal/media"
@@ -404,6 +405,8 @@ func (r *turnRun) conclude(ctx context.Context, client *spool.Client, rec *store
 	case result.StopReason == turn.StopBudget:
 		return m.finish(ctx, chat, rec, result, fmt.Sprintf("💸 Stopped partway: this turn reached the $%.2f left under your spending limit. "+
 			"Raise the limit in hermitator's Settings, then send /retry to carry on.", budget), true)
+	case result.StopReason == turn.StopLength || result.StopReason == turn.StopContextFull:
+		return m.finish(ctx, chat, rec, result, m.cutOff(ctx, r.agent, result), true)
 	case result.Type == turn.EventResult && !result.IsError && strings.TrimSpace(result.Text) == "" && out.filesSent.Load() == 0:
 		// Said nothing and sent nothing: from the chat, indistinguishable
 		// from a turn that failed, so it counts as one.
@@ -411,6 +414,30 @@ func (r *turnRun) conclude(ctx context.Context, client *spool.Client, rec *store
 		return m.finish(ctx, chat, rec, nil, "⚠️ The agent finished without replying. Send /retry to try again.", true)
 	}
 	return m.finish(ctx, chat, rec, result, "", true)
+}
+
+// cutOff says why a turn ended at the model's limits rather than where
+// the agent meant to stop, and what the owner can do about it.
+func (m *Manager) cutOff(ctx context.Context, agent *store.Agent, result *turn.Event) string {
+	if result.StopReason == turn.StopLength {
+		return "✂️ The model wrote as much as it may in one answer and was cut off, so the turn ended there. " +
+			"Send /retry, or ask it to carry on in smaller steps."
+	}
+	size := ""
+	if result.ContextTokens > 0 {
+		size = fmt.Sprintf(" (about %dk tokens)", (result.ContextTokens+500)/1000)
+	}
+	msg := "⚠️ This conversation" + size + " no longer fits the model's context window, so the model has no room left to answer, " +
+		"and every message here will end the same way. Send /new to start this chat's conversation afresh; the agent's files and memory stay."
+	// pi takes 128k tokens for a model whose window nobody gave it, and
+	// the provider may well take more: it just read this much.
+	if name, ok := catalog.CustomName(agent.PiProvider); ok {
+		if p, err := m.store.Provider(ctx, agent.UserID, name); err == nil && p.ContextWindow == 0 {
+			msg += " Your provider " + name + " has no context window set, so pi assumes 128k tokens. If its models take more, set it at " +
+				strings.TrimSuffix(m.cfg.PublicURL, "/") + "/settings?provider=" + name + "#providers and send /retry."
+		}
+	}
+	return msg
 }
 
 // alongside tells a turn about the others running beside it, started at
@@ -707,6 +734,18 @@ func (m *Manager) finish(ctx context.Context, chat chatRef, rec *store.Turn, res
 		// Stopped at the spending limit: what it spent getting there counts.
 		rec.Status, rec.Output, rec.CostUSD = store.TurnError, failure, result.CostUSD
 		deliver = func() { chat.send(failure); chat.react("❌") }
+	case result != nil && failure != "":
+		// Cut off by the model's limits: what the agent said on the way
+		// still goes out, then why it went no further, since its last words
+		// may promise work it will not do.
+		rec.Status, rec.Output, rec.CostUSD = store.TurnError, strings.TrimSpace(result.Text+"\n\n"+failure), result.CostUSD
+		deliver = func() {
+			if strings.TrimSpace(result.Text) != "" {
+				chat.sendAgent(result.Text)
+			}
+			chat.send(failure)
+			chat.react("❌")
+		}
 	case failure != "":
 		rec.Status, rec.Output = store.TurnError, failure
 		deliver = func() { chat.send(failure); chat.react("❌") }

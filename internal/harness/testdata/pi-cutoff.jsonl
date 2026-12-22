@@ -1,0 +1,4 @@
+{"type":"response","command":"prompt","success":true,"id":"turn"}
+{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Continuing now to build the scene."},{"type":"toolCall","name":"bash"}],"usage":{"input":51,"output":112,"cacheRead":44672,"cacheWrite":0,"cost":{"total":0}},"model":"deepseek-v4.1-flash-value","stopReason":"toolUse"}}
+{"type":"message_end","message":{"role":"assistant","content":[{"type":"thinking","thinking":"Now write the scene HTML."}],"usage":{"input":365,"output":16384,"cacheRead":79360,"cacheWrite":0,"cost":{"total":0}},"model":"deepseek-v4.1-flash-value","stopReason":"length"}}
+{"type":"agent_settled"}

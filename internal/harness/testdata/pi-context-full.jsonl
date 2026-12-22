@@ -1,0 +1,3 @@
+{"type":"response","command":"prompt","success":true,"id":"turn"}
+{"type":"message_end","message":{"role":"assistant","content":[{"type":"thinking","thinking":"The user asks what happened"}],"usage":{"input":123,"output":16,"cacheRead":310016,"cacheWrite":0,"cost":{"total":0}},"model":"deepseek-v4.1-flash-value","stopReason":"length"}}
+{"type":"agent_settled"}

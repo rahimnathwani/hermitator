@@ -289,6 +289,26 @@ func TestBudget(t *testing.T) {
 	}
 }
 
+// pi ends a turn whose last answer hit the output limit; the result says
+// so, and tells a full context, where pi leaves the model a few tokens to
+// answer with, from an answer that ran long.
+func TestPiCutOff(t *testing.T) {
+	fake(t, "HERMITATOR_PI_BIN", "pi-cutoff.jsonl")
+	res := last(run(t, &turn.Request{Harness: turn.Pi, SessionID: "p1", Provider: "openai-codex", Prompt: "make a video"}))
+	if res.Type != turn.EventResult || res.StopReason != turn.StopLength || res.IsError || res.Text != "Continuing now to build the scene." {
+		t.Fatalf("cut off = %+v", res)
+	}
+	fake(t, "HERMITATOR_PI_BIN", "pi-context-full.jsonl")
+	res = last(run(t, &turn.Request{Harness: turn.Pi, SessionID: "p1", Provider: "openai-codex", Prompt: "what happened?"}))
+	if res.Type != turn.EventResult || res.StopReason != turn.StopContextFull || res.Text != "" || res.ContextTokens != 310139 {
+		t.Fatalf("context full = %+v", res)
+	}
+	fake(t, "HERMITATOR_PI_BIN", "pi-turn.jsonl")
+	if res := last(run(t, &turn.Request{Harness: turn.Pi, SessionID: "p1", Provider: "openai-codex", Prompt: "hi"})); res.StopReason != "" {
+		t.Fatalf("a finished turn = %+v", res)
+	}
+}
+
 // A fork runs in a copy of the session, which Discard deletes afterwards.
 func TestForkAndDiscard(t *testing.T) {
 	home := t.TempDir()

@@ -50,6 +50,7 @@ type piMessage struct {
 	} `json:"content"`
 	Usage struct {
 		Input      int `json:"input"`
+		Output     int `json:"output"`
 		CacheRead  int `json:"cacheRead"`
 		CacheWrite int `json:"cacheWrite"`
 		Cost       struct {
@@ -63,6 +64,13 @@ type piImage struct {
 	Data     string `json:"data"`
 	MimeType string `json:"mimeType"`
 }
+
+// contextFullOutput is the fewest output tokens a cut-off answer has
+// when the cause is the output limit rather than a full context. Once
+// pi counts the context as filling the model's window it leaves the model
+// its floor of output tokens (16 on the Responses API), and no real limit
+// is that small.
+const contextFullOutput = 64
 
 // Extension dialogs that block until the RPC client answers. Nobody is at
 // a keyboard, so hermitator cancels them.
@@ -126,6 +134,14 @@ func runPi(ctx context.Context, req *turn.Request, workdir string, emit Emit) er
 		ev := turn.Event{Type: turn.EventResult, Text: s.lastText, SessionID: sessionID, CostUSD: s.cost, Model: s.modelUsed, ContextTokens: s.context}
 		if s.lastText == "" && s.lastError != "" {
 			ev.Text, ev.IsError = s.lastError, true
+		}
+		// pi ends the turn when an answer is cut off with no tool call in
+		// it, so whatever the agent said last was not meant as its reply.
+		if s.lastStop == "length" {
+			ev.StopReason = turn.StopLength
+			if s.lastOutput < contextFullOutput {
+				ev.StopReason = turn.StopContextFull
+			}
 		}
 		emit(ev)
 	}
@@ -197,12 +213,16 @@ type piStream struct {
 
 	lastText  string
 	lastError string
-	cost      float64
-	modelUsed string
-	settled   bool
-	failed    string
-	context   int
-	compacted string
+	// lastStop and lastOutput are the last answer's stop reason and the
+	// tokens it wrote.
+	lastStop   string
+	lastOutput int
+	cost       float64
+	modelUsed  string
+	settled    bool
+	failed     string
+	context    int
+	compacted  string
 	// overBudget is set once the turn has spent its budget.
 	overBudget bool
 }
@@ -262,6 +282,7 @@ func (s *piStream) messageEnd(m *piMessage) {
 	if m.Model != "" {
 		s.modelUsed = m.Model
 	}
+	s.lastStop, s.lastOutput = m.StopReason, m.Usage.Output
 	if m.StopReason == "error" || m.StopReason == "aborted" {
 		s.lastError = m.ErrorMessage
 	}

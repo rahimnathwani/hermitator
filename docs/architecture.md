@@ -465,7 +465,14 @@ deliberate.
 
 **pi** runs as `pi --mode rpc --session-id <uuid> --provider P --model M`.
 The prompt goes in as an RPC command; hermitator waits for `agent_settled`
-and cancels any extension dialog, since nobody can answer it.
+and cancels any extension dialog, since nobody can answer it. pi ends the
+turn when an answer runs into the output limit with no tool call in it,
+so whatever the agent said last (often "continuing now…") was not meant
+as its reply: the chat gets it, then a note that the model was cut off.
+When pi counts the conversation as filling the model's context window
+it leaves the model a few output tokens, and every turn ends that way
+until `/new`; the note says so, and for a provider of the owner's with
+no context window set, that pi assumed 128k tokens.
 
 **Antigravity** (Google's CLI) runs as `agy acp --dangerously-skip-permissions`,
 an Agent Client Protocol server spoken to over stdin and stdout

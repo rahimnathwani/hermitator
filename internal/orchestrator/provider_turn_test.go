@@ -179,3 +179,61 @@ func TestOpenCodeGoModelsFollowTheImage(t *testing.T) {
 		t.Fatalf("opencode-go = %+v\n%s", p, raw)
 	}
 }
+
+// fakeCutOffPi is cut off by the output limit after saying it will carry
+// on, and then, its context full, can no longer answer at all.
+const fakeCutOffPi = `#!/bin/sh
+read -r line
+case "$line" in
+*"make a video"*)
+  echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Continuing now to build the scene."}],"usage":{"input":51,"output":112,"cacheRead":44672},"stopReason":"toolUse"}}'
+  echo '{"type":"message_end","message":{"role":"assistant","content":[],"usage":{"input":365,"output":16384,"cacheRead":79360},"stopReason":"length"}}' ;;
+*)
+  echo '{"type":"message_end","message":{"role":"assistant","content":[],"usage":{"input":123,"output":16,"cacheRead":310016},"stopReason":"length"}}' ;;
+esac
+echo '{"type":"agent_settled"}'
+cat >/dev/null
+`
+
+// A turn the model's limits cut short says so, rather than passing off
+// the agent's last words as its answer or saying it said nothing.
+func TestCutOffTurnSaysWhy(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	chat := "self@s.whatsapp.net"
+	bin := filepath.Join(t.TempDir(), "pi")
+	os.WriteFile(bin, []byte(fakeCutOffPi), 0o755)
+	t.Setenv("HERMITATOR_PI_BIN", bin)
+	if err := e.m.vault.SaveProvider(ctx, explabs(e.user.ID), "sk-explabs-secret"); err != nil {
+		t.Fatal(err)
+	}
+	ag, _ := e.st.Agent(ctx, e.agent.ID)
+	ag.Harness, ag.PiProvider = store.HarnessPi, catalog.CustomProvider("explabs")
+	if err := e.m.UpdateAgent(ctx, ag); err != nil {
+		t.Fatal(err)
+	}
+	e.link(t, chat)
+
+	e.m.HandleMessage(ctx, e.msg(chat, "make a video", true))
+	if got := e.rec.wait(t, "text"); got.body != "Continuing now to build the scene." {
+		t.Fatalf("what the agent said = %q", got.body)
+	}
+	if got := e.rec.wait(t, "text"); !strings.Contains(got.body, "cut off") || !strings.Contains(got.body, "/retry") {
+		t.Fatalf("cut-off notice = %q", got.body)
+	}
+	if got := e.rec.wait(t, "react"); got.body != "❌" {
+		t.Fatalf("reaction = %q", got.body)
+	}
+	e.idle(t)
+	if turns, _ := e.st.Turns(ctx, e.agent.ID, 1); turns[0].Status != store.TurnError || !strings.Contains(turns[0].Output, "cut off") {
+		t.Fatalf("cut-off turn recorded as %+v", turns[0])
+	}
+
+	e.m.HandleMessage(ctx, e.msg(chat, "what happened?", true))
+	got := e.rec.wait(t, "text")
+	for _, want := range []string{"about 310k tokens", "/new", "explabs has no context window set", "https://hermitator.example.com/settings?provider=explabs#providers"} {
+		if !strings.Contains(got.body, want) {
+			t.Errorf("full-context notice lacks %q: %q", want, got.body)
+		}
+	}
+}

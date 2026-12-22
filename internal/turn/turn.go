@@ -150,6 +150,16 @@ const (
 // its MaxCostUSD.
 const StopBudget = "budget"
 
+// StopLength, a result's StopReason, says the model's last answer ran
+// into its output limit, so the turn ended where it was cut off rather
+// than where the agent meant to stop.
+const StopLength = "length"
+
+// StopContextFull, a result's StopReason, says the conversation no longer
+// fits the model's context window: the harness left the model only a
+// handful of output tokens, and every turn will end the same way.
+const StopContextFull = "context_full"
+
 // Steer is a message for a running turn, from the spool's steer directory.
 type Steer struct {
 	Text string `json:"text"`
@@ -175,7 +185,8 @@ type Event struct {
 	// in "result" events: what the next turn re-reads. After compacting,
 	// it is the harness's own estimate, or 0 when it has none.
 	ContextTokens int `json:"context_tokens,omitempty"`
-	// StopReason says why a result came early: StopBudget.
+	// StopReason says why a result came early: StopBudget, StopLength or
+	// StopContextFull.
 	StopReason string `json:"stop_reason,omitempty"`
 }
 
