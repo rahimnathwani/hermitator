@@ -3,6 +3,7 @@ package harness
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -306,6 +307,57 @@ func TestPiCutOff(t *testing.T) {
 	fake(t, "HERMITATOR_PI_BIN", "pi-turn.jsonl")
 	if res := last(run(t, &turn.Request{Harness: turn.Pi, SessionID: "p1", Provider: "openai-codex", Prompt: "hi"})); res.StopReason != "" {
 		t.Fatalf("a finished turn = %+v", res)
+	}
+}
+
+// pi ends a turn on provider errors its retry patterns miss, such as Coral
+// Bricks' "temporarily unavailable"; the harness waits and has it carry
+// on. An error pi retried itself and gave up on ends the turn.
+func TestPiRetriesTransientErrors(t *testing.T) {
+	delays := piRetryDelays
+	piRetryDelays = []time.Duration{time.Millisecond, time.Millisecond}
+	t.Cleanup(func() { piRetryDelays = delays })
+	dir := t.TempDir()
+	unavailable := `{"type":"message_end","message":{"role":"assistant","content":[],"stopReason":"error","errorMessage":"Coral Bricks is temporarily unavailable. Please retry."}}`
+	done := `{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Here is the plan."}],"stopReason":"stop"}}`
+	gaveUp := `{"type":"message_end","message":{"role":"assistant","content":[],"stopReason":"error","errorMessage":"429 no capacity for model; retry shortly"}}` +
+		"\n" + `{"type":"auto_retry_end","success":false,"attempt":3}`
+	settled := `{"type":"agent_settled"}`
+	script := func(answers ...string) {
+		body := "#!/bin/sh\n"
+		for _, a := range answers {
+			body += fmt.Sprintf("IFS= read -r line || exit 0\necho \"$line\" >> %s/prompts\ncat <<'EOF'\n%s\n%s\nEOF\n", dir, a, settled)
+		}
+		body += "cat >/dev/null\n"
+		os.Remove(filepath.Join(dir, "prompts"))
+		os.WriteFile(filepath.Join(dir, "pi"), []byte(body), 0o755)
+		t.Setenv("HERMITATOR_PI_BIN", filepath.Join(dir, "pi"))
+	}
+	prompts := func() int {
+		b, _ := os.ReadFile(filepath.Join(dir, "prompts"))
+		return strings.Count(string(b), "\n")
+	}
+
+	script(unavailable, done)
+	events := run(t, &turn.Request{Harness: turn.Pi, Prompt: "plan a video"})
+	if res := last(events); res.Type != turn.EventResult || res.IsError || res.Text != "Here is the plan." {
+		t.Fatalf("after a retry = %+v", res)
+	}
+	if n := prompts(); n != 2 {
+		t.Fatalf("pi was sent %d prompts, not 2", n)
+	}
+	if tools := ofType(events, turn.EventTool); len(tools) != 1 || !strings.Contains(tools[0].Detail, "temporarily unavailable") {
+		t.Fatalf("tool events = %+v", tools)
+	}
+
+	script(unavailable, unavailable, unavailable)
+	if res := last(run(t, &turn.Request{Harness: turn.Pi, Prompt: "plan a video"})); !res.IsError || prompts() != 3 {
+		t.Fatalf("after %d prompts, = %+v", prompts(), res)
+	}
+
+	script(gaveUp, done)
+	if res := last(run(t, &turn.Request{Harness: turn.Pi, Prompt: "plan a video"})); !res.IsError || prompts() != 1 {
+		t.Fatalf("pi gave up, then after %d prompts = %+v", prompts(), res)
 	}
 }
 

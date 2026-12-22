@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"regexp"
 	"strings"
 	"sync"
 	"syscall"
@@ -72,6 +73,20 @@ type piImage struct {
 // is that small.
 const contextFullOutput = 64
 
+// piRetryDelays are the waits before hermitator asks pi to carry on after
+// a provider error that pi did not retry itself; there is one retry per
+// entry. A variable so tests need not wait.
+var piRetryDelays = []time.Duration{20 * time.Second, 60 * time.Second}
+
+// piTransient matches provider errors that say to try again later. pi
+// retries the ones it recognises, but its patterns miss some gateways'
+// wording: Coral Bricks streams "Coral Bricks is temporarily unavailable.
+// Please retry.", which pi takes as final and ends the turn on.
+var piTransient = regexp.MustCompile(`(?i)temporarily unavailable|please retry|try again|retry shortly|no capacity|overloaded|server error|upstream|\b(429|500|502|503|504)\b`)
+
+// piFinal matches errors that waiting does not fix, whatever else they say.
+var piFinal = regexp.MustCompile(`(?i)quota|billing|balance|insufficient|credit|usage limit|api key|unauthori[sz]ed|forbidden|context|\b40[0134]\b`)
+
 // Extension dialogs that block until the RPC client answers. Nobody is at
 // a keyboard, so hermitator cancels them.
 var piDialogs = map[string]bool{"select": true, "confirm": true, "input": true, "editor": true}
@@ -106,7 +121,7 @@ func runPi(ctx context.Context, req *turn.Request, workdir string, emit Emit) er
 	defer stopAbort()
 
 	emit(turn.Event{Type: turn.EventStarted, SessionID: sessionID})
-	s := &piStream{emit: emit, stdin: stdin, budget: req.MaxCostUSD}
+	s := &piStream{ctx: ctx, emit: emit, stdin: stdin, budget: req.MaxCostUSD}
 	readLines(stdout, s.handle)
 	waitErr := cmd.Wait()
 
@@ -206,6 +221,7 @@ func piCommand(req *turn.Request) []byte {
 // piStream follows pi's RPC events through a turn, answering what needs
 // an answer on stdin, and keeps what the outcome is made of.
 type piStream struct {
+	ctx   context.Context
 	emit  Emit
 	stdin *lockedWriter
 	// budget is the turn's MaxCostUSD; 0 is none.
@@ -225,6 +241,10 @@ type piStream struct {
 	compacted  string
 	// overBudget is set once the turn has spent its budget.
 	overBudget bool
+	// piGaveUp is set when pi retried the last error itself and stopped;
+	// retries counts hermitator's own retries in this turn.
+	piGaveUp bool
+	retries  int
 }
 
 func (s *piStream) handle(line []byte) {
@@ -258,7 +278,14 @@ func (s *piStream) handle(line []byte) {
 		s.emit(turn.Event{Type: turn.EventTool, Tool: ev.ToolName, Detail: summarize(ev.ToolName, ev.Args)})
 	case "message_end":
 		s.messageEnd(ev.Message)
+	case "auto_retry_end":
+		if ev.Success != nil && !*ev.Success {
+			s.piGaveUp = true
+		}
 	case "agent_settled":
+		if !ev.Aborted && s.retryLater() {
+			return
+		}
 		s.settled = true
 		// Closing stdin is pi's signal for an orderly shutdown.
 		s.stdin.Close()
@@ -283,6 +310,7 @@ func (s *piStream) messageEnd(m *piMessage) {
 		s.modelUsed = m.Model
 	}
 	s.lastStop, s.lastOutput = m.StopReason, m.Usage.Output
+	s.piGaveUp = false
 	if m.StopReason == "error" || m.StopReason == "aborted" {
 		s.lastError = m.ErrorMessage
 	}
@@ -296,6 +324,35 @@ func (s *piStream) messageEnd(m *piMessage) {
 		s.lastText = text
 		s.emit(turn.Event{Type: turn.EventText, Text: text})
 	}
+}
+
+// retryLater decides whether a turn that ended on a provider error should
+// carry on instead, and if so asks pi to, after a wait; it reports whether
+// it did. It leaves alone errors pi has already retried and given up on,
+// since pi waits between its own attempts, so more would only stretch a
+// lasting outage into a longer one.
+func (s *piStream) retryLater() bool {
+	if s.lastStop != "error" || s.piGaveUp || s.overBudget || s.retries >= len(piRetryDelays) ||
+		!piTransient.MatchString(s.lastError) || piFinal.MatchString(s.lastError) {
+		return false
+	}
+	delay := piRetryDelays[s.retries]
+	s.retries++
+	s.emit(turn.Event{Type: turn.EventTool, Tool: "retry",
+		Detail: fmt.Sprintf("the model provider failed (%s); trying again in %s", s.lastError, delay)})
+	msg, _ := json.Marshal(map[string]any{"type": "prompt", "message": "(The model provider failed with a temporary error, \"" +
+		s.lastError + "\", and has been retried. Carry on with the task from where you left off.)"})
+	go func() {
+		select {
+		case <-time.After(delay):
+			s.stdin.writeLine(msg)
+		case <-s.ctx.Done():
+			// pi is idle, so an abort would do nothing; closing stdin
+			// ends it, and the turn reports that it was aborted.
+			s.stdin.Close()
+		}
+	}()
+	return true
 }
 
 // lockedWriter serialises writes to pi's stdin, which the event loop and

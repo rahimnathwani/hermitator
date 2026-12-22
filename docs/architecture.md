@@ -473,6 +473,11 @@ When pi counts the conversation as filling the model's context window
 it leaves the model a few output tokens, and every turn ends that way
 until `/new`; the note says so, and for a provider of the owner's with
 no context window set, that pi assumed 128k tokens.
+pi retries the provider errors it recognises and ends the turn on any
+other. Some gateways word a passing outage in a way pi misses (Coral
+Bricks streams "temporarily unavailable. Please retry."), so when a turn
+settles on an error that says to try again, and pi did not already retry
+it and give up, hermitator waits and prompts pi to carry on, twice at most.
 
 pi knows nothing of Coral Bricks, so hermitator writes its entry into
 pi's `models.json` like an owner's provider, but with what pi would
