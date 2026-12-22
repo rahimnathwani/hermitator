@@ -7,6 +7,7 @@ import (
 	"io"
 	"os/exec"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -87,6 +88,15 @@ var piTransient = regexp.MustCompile(`(?i)temporarily unavailable|please retry|t
 // piFinal matches errors that waiting does not fix, whatever else they say.
 var piFinal = regexp.MustCompile(`(?i)quota|billing|balance|insufficient|credit|usage limit|api key|unauthori[sz]ed|forbidden|context|\b40[0134]\b`)
 
+// piOverflow matches a provider's refusal of a request too big for the
+// model's context window; piOverflowTokens finds the size it gives. pi
+// compacts and tries once more, but what it keeps of the latest work can
+// be the cause (one large image read), so the conversation stays stuck.
+var (
+	piOverflow       = regexp.MustCompile(`(?i)maximum context length|context[_ ]length[_ ]exceeded|exceeds? the (model's )?context|prompt is too long`)
+	piOverflowTokens = regexp.MustCompile(`resulted in (\d+) tokens`)
+)
+
 // Extension dialogs that block until the RPC client answers. Nobody is at
 // a keyboard, so hermitator cancels them.
 var piDialogs = map[string]bool{"select": true, "confirm": true, "input": true, "editor": true}
@@ -156,6 +166,12 @@ func runPi(ctx context.Context, req *turn.Request, workdir string, emit Emit) er
 			ev.StopReason = turn.StopLength
 			if s.lastOutput < contextFullOutput {
 				ev.StopReason = turn.StopContextFull
+			}
+		}
+		if s.lastStop == "error" && piOverflow.MatchString(s.lastError) {
+			ev.Text, ev.IsError, ev.StopReason = s.lastText, false, turn.StopContextFull
+			if m := piOverflowTokens.FindStringSubmatch(s.lastError); m != nil {
+				ev.ContextTokens, _ = strconv.Atoi(m[1])
 			}
 		}
 		emit(ev)

@@ -304,6 +304,11 @@ func TestPiCutOff(t *testing.T) {
 	if res.Type != turn.EventResult || res.StopReason != turn.StopContextFull || res.Text != "" || res.ContextTokens != 310139 {
 		t.Fatalf("context full = %+v", res)
 	}
+	fake(t, "HERMITATOR_PI_BIN", "pi-overflow.jsonl")
+	res = last(run(t, &turn.Request{Harness: turn.Pi, SessionID: "p1", Provider: "coralbricks", Prompt: "make it great"}))
+	if res.Type != turn.EventResult || res.StopReason != turn.StopContextFull || res.IsError || res.Text != "" || res.ContextTokens != 3145358 {
+		t.Fatalf("refused as too long = %+v", res)
+	}
 	fake(t, "HERMITATOR_PI_BIN", "pi-turn.jsonl")
 	if res := last(run(t, &turn.Request{Harness: turn.Pi, SessionID: "p1", Provider: "openai-codex", Prompt: "hi"})); res.StopReason != "" {
 		t.Fatalf("a finished turn = %+v", res)

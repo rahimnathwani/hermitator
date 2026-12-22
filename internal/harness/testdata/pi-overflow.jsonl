@@ -1,0 +1,6 @@
+{"type":"response","command":"prompt","success":true,"id":"turn"}
+{"type":"message_end","message":{"role":"assistant","content":[{"type":"toolCall","name":"read"}],"usage":{"input":232,"output":40,"cacheRead":64384,"cacheWrite":0,"cost":{"total":0}},"model":"deepseek-v4.1-flash-value","stopReason":"toolUse"}}
+{"type":"message_end","message":{"role":"assistant","content":[],"usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"cost":{"total":0}},"model":"deepseek-v4.1-flash-value","stopReason":"error","errorMessage":"This model's maximum context length is 1048448 tokens. However, your messages resulted in 3180687 tokens. Please reduce the length of the messages."}}
+{"type":"compaction_end","reason":"overflow"}
+{"type":"message_end","message":{"role":"assistant","content":[],"usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"cost":{"total":0}},"model":"deepseek-v4.1-flash-value","stopReason":"error","errorMessage":"This model's maximum context length is 1048448 tokens. However, your messages resulted in 3145358 tokens. Please reduce the length of the messages."}}
+{"type":"agent_settled"}
