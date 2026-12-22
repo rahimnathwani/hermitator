@@ -99,7 +99,7 @@ func TestOwnProviderTurn(t *testing.T) {
 
 	// /model knows the provider's models, and /status names the default.
 	e.m.HandleMessage(ctx, e.msg(chat, "/model", true))
-	if got := e.rec.wait(t, "text"); !strings.Contains(got.body, "qwen3.8-27b, qwen3.8-7b") || !strings.Contains(got.body, "default model (qwen3.8-27b)") {
+	if got := e.rec.wait(t, "text"); !strings.Contains(got.body, "1. qwen3.8-27b (current, default)\n2. qwen3.8-7b") || !strings.Contains(got.body, "default model (qwen3.8-27b)") {
 		t.Fatalf("/model = %q", got.body)
 	}
 
@@ -149,8 +149,14 @@ func TestOpenCodeGoModelsFollowTheImage(t *testing.T) {
 
 	// Shortcuts pi in the image does not list (glm-5.4) are left out.
 	e.m.HandleMessage(ctx, e.msg(chat, "/model", true))
-	if got := e.rec.wait(t, "text"); !strings.Contains(got.body, "kimi-k3.1-pro, qwen4-max, brand-new-model, or any of the 11 other models pi lists for OpenCode Go") {
+	// The usual ones come first; a list this short is numbered whole.
+	if got := e.rec.wait(t, "text"); !strings.Contains(got.body, "1. kimi-k3.1-pro (current, default)\n2. qwen4-max\n3. brand-new-model\n4. ") ||
+		!strings.Contains(got.body, "\n14. ") || strings.Contains(got.body, "\n15. ") || strings.Contains(got.body, "other models") {
 		t.Fatalf("/model = %q", got.body)
+	}
+	e.m.HandleMessage(ctx, e.msg(chat, "/model 14", true))
+	if got := e.rec.wait(t, "text"); strings.Contains(got.body, "do not recognise") || !strings.Contains(got.body, "🧠") {
+		t.Fatalf("/model 14 = %q", got.body)
 	}
 	e.m.HandleMessage(ctx, e.msg(chat, "/model hy4", true))
 	if got := e.rec.wait(t, "text"); strings.Contains(got.body, "do not recognise") {

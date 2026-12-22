@@ -165,7 +165,7 @@ const helpText = `*hermitator commands*
 /history on|off: keep this chat's messages in a file the agent can search
 
 *Model*
-/model [NAME]: show or change the model (/model default to reset)
+/model: the usual models, numbered; /model N or /model NAME switches (/model default to reset)
 /effort [LEVEL]: show or change how hard it thinks
 /once [MODEL] [EFFORT]: MESSAGE: use them for one message only
 /switch claude|pi|agy: change harness

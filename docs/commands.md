@@ -50,7 +50,7 @@ way, and `/help COMMAND` shows one.
 
 | Command | |
 |---|---|
-| `/model`, `/model opus`, `/model default` | Show or change the model |
+| `/model`, `/model 2`, `/model opus`, `/model default` | List the usual models, numbered, or change the model by number or name |
 | `/effort`, `/effort high`, `/effort default` | Show or change how hard it thinks |
 | `/once opus max: …` | Use another model or effort for this one message |
 | `/switch claude`, `/switch pi` or `/switch agy` | Change harness (Claude Code, pi or Antigravity), same workspace |

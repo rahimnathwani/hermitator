@@ -2,6 +2,7 @@ package orchestrator
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -54,6 +55,19 @@ func TestModelAndEffort(t *testing.T) {
 
 	if got := say("/model"); !strings.Contains(got, "default model") || !strings.Contains(got, "opus") {
 		t.Fatalf("/model = %q", got)
+	}
+	// Numbered, like /sessions, so a phone need not type an ID.
+	if got := say("/model"); !strings.Contains(got, "1. fable\n2. opus\n3. sonnet\n4. haiku") || !strings.Contains(got, "/model N switches") {
+		t.Fatalf("/model list = %q", got)
+	}
+	if got := say("/model 3"); !strings.Contains(got, "uses sonnet") {
+		t.Fatalf("/model 3 = %q", got)
+	}
+	if got := say("/model"); !strings.Contains(got, "3. sonnet (current)") {
+		t.Fatalf("/model after choosing = %q", got)
+	}
+	if got := say("/model 9"); !strings.Contains(got, "no model 9") {
+		t.Fatalf("/model 9 = %q", got)
 	}
 	if got := say("/model Opus"); !strings.Contains(got, "uses opus") {
 		t.Fatalf("/model opus = %q", got)
@@ -246,5 +260,23 @@ func TestPreviewCommands(t *testing.T) {
 		if _, _, ok := e.m.ParsePreviewHost(h); ok {
 			t.Errorf("%s parsed as a preview host", h)
 		}
+	}
+}
+
+// A long catalogue (OpenRouter's has hundreds) numbers only its usual
+// models; the rest are named.
+func TestModelListLong(t *testing.T) {
+	var all []string
+	for i := range 30 {
+		all = append(all, fmt.Sprintf("m%d", i))
+	}
+	numbered := numberedModels([]string{"m3", "m7"}, all)
+	if strings.Join(numbered, " ") != "m3 m7" {
+		t.Fatalf("numbered = %q", numbered)
+	}
+	ag := &store.Agent{Name: "bot", Harness: store.HarnessPi, Model: "m7"}
+	got := modelList(ag, numbered, "m3", "any of the 28 other models OpenRouter offers")
+	if !strings.Contains(got, "1. m3 (default)\n2. m7 (current)") || !strings.HasSuffix(got, "For any of the 28 other models OpenRouter offers, send /model NAME.") {
+		t.Fatalf("list = %q", got)
 	}
 }

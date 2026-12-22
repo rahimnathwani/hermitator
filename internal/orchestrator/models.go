@@ -3,6 +3,8 @@ package orchestrator
 import (
 	"context"
 	"fmt"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/rahimnathwani/hermitator/internal/catalog"
@@ -40,23 +42,32 @@ func describeModel(ag *store.Agent, def string) string {
 	return fmt.Sprintf("%s at %s effort", model, effort)
 }
 
-// modelCommand handles /model.
+// modelCommand handles /model. Bare, it lists the usual models numbered,
+// like /sessions, so a phone need not type an ID: /model N picks one.
+// A name still works, including one the list leaves out.
 func (m *Manager) modelCommand(ctx context.Context, ag *store.Agent, arg string, reply func(string)) {
 	suggested, all, def := m.modelChoices(ctx, ag)
-	choices := strings.Join(suggested, ", ")
+	numbered := numberedModels(suggested, all)
+	others := ""
 	switch {
 	case ag.Harness == store.HarnessClaude:
-		choices += ", or a full model ID"
-	case len(all) > len(suggested):
-		choices += fmt.Sprintf(", or any of the %d other models pi lists for %s", len(all)-len(suggested), catalog.ProviderName(ag.PiProvider))
+		others = "a full model ID"
+	case len(all) > len(numbered):
+		others = fmt.Sprintf("any of the %d other models %s offers", len(all)-len(numbered), catalog.ProviderName(ag.PiProvider))
 	}
 	arg = strings.TrimSpace(arg)
 	if arg == "" {
-		reply(fmt.Sprintf("*%s* uses %s.\nChange it with /model NAME: %s. /model default goes back to the default.", ag.Name, describeModel(ag, def), choices))
+		reply(modelList(ag, numbered, def, others))
 		return
 	}
 	model := arg
-	if strings.EqualFold(arg, "default") {
+	if n, err := strconv.Atoi(arg); err == nil {
+		if n < 1 || n > len(numbered) {
+			reply(fmt.Sprintf("There is no model %d. /model lists them with their numbers; then /model N.", n))
+			return
+		}
+		model = numbered[n-1]
+	} else if strings.EqualFold(arg, "default") {
 		model = ""
 	} else if ag.Harness == store.HarnessClaude || ag.Harness == store.HarnessAgy {
 		model = strings.ToLower(model)
@@ -68,9 +79,61 @@ func (m *Manager) modelCommand(ctx context.Context, ag *store.Agent, arg string,
 	ag.Model = model
 	text := fmt.Sprintf("🧠 From the next message, *%s* uses %s. The conversation carries on.", ag.Name, describeModel(ag, def))
 	if model != "" && !catalog.KnownModel(ag.Harness, all, model) {
-		text += fmt.Sprintf("\n\nI do not recognise %q; if it is wrong, the next turn will fail with the provider's own error. Usual choices: %s.", model, choices)
+		text += fmt.Sprintf("\n\nI do not recognise %q; if it is wrong, the next turn will fail with the provider's own error. Send /model to see the usual choices.", model)
 	}
 	reply(text)
+}
+
+// numberedListMax is the most models /model numbers. A provider with
+// more (OpenRouter has hundreds) gets its usual ones numbered, and the
+// rest by name.
+const numberedListMax = 20
+
+// numberedModels are the models /model numbers: the usual ones first,
+// then, if the whole list is short enough to read on a phone, the rest.
+func numberedModels(suggested, all []string) []string {
+	if len(all) > numberedListMax {
+		return suggested
+	}
+	out := slices.Clone(suggested)
+	for _, m := range all {
+		if !slices.Contains(out, m) {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// modelList is /model's answer: what the agent uses, then its usual
+// models numbered, marking the current one and the default.
+func modelList(ag *store.Agent, suggested []string, def, others string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "*%s* uses %s.\n", ag.Name, describeModel(ag, def))
+	for i, id := range suggested {
+		var notes []string
+		if id == ag.Model || ag.Model == "" && id == def {
+			notes = append(notes, "current")
+		}
+		if id == def {
+			notes = append(notes, "default")
+		}
+		note := ""
+		if len(notes) > 0 {
+			note = " (" + strings.Join(notes, ", ") + ")"
+		}
+		fmt.Fprintf(&b, "\n%d. %s%s", i+1, id, note)
+	}
+	if len(suggested) > 0 {
+		b.WriteString("\n\n/model N switches to one; /model default goes back to the default.")
+	} else {
+		b.WriteString("\n/model default goes back to the default.")
+	}
+	if others != "" {
+		b.WriteString(" For " + others + ", send /model NAME.")
+	} else if len(suggested) == 0 {
+		b.WriteString(" Send /model NAME to choose one.")
+	}
+	return b.String()
 }
 
 // effortCommand handles /effort.
