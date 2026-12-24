@@ -66,7 +66,7 @@ func PiChoices(provider string, known, extra []string) (suggested, all []string)
 	provider = ProviderOrDefault(provider)
 	if provider == ProviderCoralBricks && known == nil {
 		// pi's own catalogue does not have it; its extension does.
-		known = slices.Clone(CoralBricksModels)
+		known = CoralBricksModels()
 	}
 	switch {
 	case known != nil && len(known) <= smallCatalog:

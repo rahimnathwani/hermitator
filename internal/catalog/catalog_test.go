@@ -95,7 +95,7 @@ func TestPiChoices(t *testing.T) {
 	// pi has no catalogue for Coral Bricks; hermitator's stands in, and
 	// every shortcut is in it.
 	got, all = PiChoices(ProviderCoralBricks, nil, nil)
-	if strings.Join(got, " ") != strings.Join(PiModels[ProviderCoralBricks], " ") || len(all) != len(CoralBricksModels) {
+	if strings.Join(got, " ") != strings.Join(PiModels[ProviderCoralBricks], " ") || len(all) != len(CoralBricksModels()) {
 		t.Fatalf("coralbricks = %q, all %q", got, all)
 	}
 	if DefaultModelFor(ProviderCoralBricks) != "deepseek-v4.1-flash" {

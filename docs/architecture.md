@@ -489,7 +489,11 @@ the gateway's `GET /v1/models`, so spending limits see real costs. Each
 turn pins its settings to Chat Completions: on the Responses API the
 gateway turns an image in a tool result into its base64 text, which the
 model cannot see and which is billed a token per byte or so, so one
-screenshot can fill the million-token window. A provider an owner added
+screenshot can fill the million-token window. The host reads the same
+list, which needs no key, hourly in the background
+(`catalog.WatchCoralBricks`), so `/model` numbers new models without a
+release; until the first read it offers the list hermitator shipped
+with. A provider an owner added
 at Coral Bricks's address is moved onto the built-in one when hermitator
 starts, key and agents with it.
 

@@ -23,6 +23,7 @@ import (
 	"github.com/rahimnathwani/hermitator/internal/login"
 	"github.com/rahimnathwani/hermitator/internal/vault"
 
+	"github.com/rahimnathwani/hermitator/internal/catalog"
 	"github.com/rahimnathwani/hermitator/internal/config"
 	"github.com/rahimnathwani/hermitator/internal/gateway"
 	"github.com/rahimnathwani/hermitator/internal/guestfiles"
@@ -140,6 +141,7 @@ func serve() error {
 		return err
 	}
 	go pruneSessions(ctx, st)
+	go catalog.WatchCoralBricks(ctx, log)
 
 	srv := &web.Server{Store: st, Agents: mgr, Vault: vlt, Logins: logins, Gateway: gw, Images: images, Log: log, PublicURL: cfg.PublicURL, PreviewDomain: cfg.Preview, Version: version}
 	err = listen(ctx, cfg, srv, restart, stop, log)
