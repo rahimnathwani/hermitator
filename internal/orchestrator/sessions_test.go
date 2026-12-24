@@ -57,8 +57,11 @@ func TestModelAndEffort(t *testing.T) {
 		t.Fatalf("/model = %q", got)
 	}
 	// Numbered, like /sessions, so a phone need not type an ID.
-	if got := say("/model"); !strings.Contains(got, "1. fable\n2. opus\n3. sonnet\n4. haiku") || !strings.Contains(got, "/model N switches") {
+	if got := say("/model"); !strings.Contains(got, "1. fable\n2. opus\n3. sonnet\n4. haiku\n5. claude-opus-5-6") || !strings.Contains(got, "/model N switches") {
 		t.Fatalf("/model list = %q", got)
+	}
+	if got := say("/model 5"); !strings.Contains(got, "uses claude-opus-5-6") || strings.Contains(got, "do not recognise") {
+		t.Fatalf("/model 5 = %q", got)
 	}
 	if got := say("/model 3"); !strings.Contains(got, "uses sonnet") {
 		t.Fatalf("/model 3 = %q", got)

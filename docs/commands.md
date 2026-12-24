@@ -59,7 +59,8 @@ way, and `/help COMMAND` shows one.
 
 Model and effort changes apply from the next message, and the conversation
 carries on. Claude Code takes `fable`, `opus`, `sonnet`, `haiku` or a full
-model ID, with effort from `low` to `max`; pi takes its provider's models,
+model ID (the list numbers `claude-opus-5-6`, which Claude Code's `opus`
+does not reach yet), with effort from `low` to `max`; pi takes its provider's models,
 with thinking from `off` to `max`. `/provider` puts the model back to the
 new provider's default and keeps the conversation; if the new provider
 fails on it, `/new` starts afresh. Keys are added in the panel. The agent's Settings tab has the same

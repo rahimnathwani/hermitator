@@ -18,8 +18,11 @@ import (
 // What the harnesses accept. Model lists are suggestions: anything else is
 // passed through, so new models work without a hermitator release.
 var (
-	// ClaudeModels are the aliases Claude Code resolves to its latest models.
-	ClaudeModels = []string{"fable", "opus", "sonnet", "haiku"}
+	// ClaudeModels are the aliases Claude Code resolves to its latest
+	// models, then full IDs of models newer than its aliases know:
+	// Claude Code 2.1.348 still takes "opus" to mean claude-opus-5-5.
+	// Drop an ID once an image's Claude Code resolves its alias to it.
+	ClaudeModels = []string{"fable", "opus", "sonnet", "haiku", "claude-opus-5-6"}
 	// ClaudeEfforts are Claude Code's --effort levels.
 	ClaudeEfforts = []string{"low", "medium", "high", "xhigh", "max"}
 	// AgyModels are what Antigravity offers, without a thinking level;
