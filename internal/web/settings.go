@@ -24,6 +24,51 @@ var secretFields = map[string]string{
 	"coralbricks": store.SecretCoralBricksKey,
 }
 
+// keySetting is a provider whose credential is an API key to paste in.
+type keySetting struct {
+	ID, Name, About, Placeholder string
+	Saved                        time.Time
+	// Uses are the agents that need it.
+	Uses []string
+	// Extras is its box for models pi does not list, if it has one.
+	Extras *extraView
+}
+
+func keySettings(times map[string]time.Time, uses map[string][]string, extras map[string]extraView) []keySetting {
+	keys := []keySetting{
+		{ID: catalog.ProviderDeepSeek, Name: "DeepSeek", Placeholder: "sk-…", About: "An API key from platform.deepseek.com, for pi agents."},
+		{ID: catalog.ProviderOpenRouter, Name: "OpenRouter", Placeholder: "sk-or-…", About: "An API key from openrouter.ai, for pi agents. One key reaches many vendors' models."},
+		{ID: catalog.ProviderOpenCodeGo, Name: "OpenCode Go", Placeholder: "sk-…", About: "An API key from your opencode.ai account, for pi agents on its OpenCode Go subscription: open models such as Kimi, GLM, Qwen and DeepSeek for a flat monthly fee."},
+		{ID: catalog.ProviderCoralBricks, Name: "Coral Bricks", Placeholder: "cb_…", About: "An API key from coralbricks.ai, for pi agents: DeepSeek, Qwen and Amazon Ergo models with a million-token context, priced per token."},
+	}
+	for i := range keys {
+		k := &keys[i]
+		k.Saved, k.Uses = times[secretFields[k.ID]], uses[k.ID]
+		// Coral Bricks' own list is read live, so there is nothing to add.
+		if x, ok := extras[k.ID]; ok && k.ID != catalog.ProviderCoralBricks {
+			k.Extras = &x
+		}
+	}
+	return keys
+}
+
+// expiry is roughly when a Claude token stops working.
+type expiry struct {
+	On   string
+	Left string
+	// Soon is within the month hermitator warns about; Past is over.
+	Soon, Past bool
+}
+
+func claudeExpiry(saved, now time.Time, loc *time.Location) *expiry {
+	if saved.IsZero() {
+		return nil
+	}
+	on := saved.Add(login.ClaudeTokenLife)
+	left := on.Sub(now)
+	return &expiry{On: on.In(loc).Format("2 January 2006"), Left: humanDuration(left), Soon: left < 30*24*time.Hour, Past: left <= 0}
+}
+
 func (s *Server) settingsPage(w http.ResponseWriter, r *http.Request, v *viewer) {
 	ctx := r.Context()
 	times, _ := s.Store.SecretTimes(ctx, v.User.ID)
@@ -44,6 +89,7 @@ func (s *Server) settingsPage(w http.ResponseWriter, r *http.Request, v *viewer)
 	if p, err := s.Store.Provider(ctx, v.User.ID, r.URL.Query().Get("provider")); err == nil {
 		editProvider = p
 	}
+	extras := s.extraViews(ctx, v.User.ID)
 	loc := v.User.Location()
 	now := time.Now().In(loc)
 	spentDay, _ := s.Store.SpentSince(ctx, v.User.ID, time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc))
@@ -66,17 +112,15 @@ func (s *Server) settingsPage(w http.ResponseWriter, r *http.Request, v *viewer)
 		"Numbers":     numbers,
 		"Claude":      times[store.SecretClaudeToken],
 		"Agy":         times[store.SecretAgyToken],
-		"DeepSeek":    times[store.SecretDeepSeekKey],
-		"OpenRouter":  times[store.SecretOpenRouterKey],
-		"OpenCodeGo":  times[store.SecretOpenCodeGoKey],
-		"CoralBricks": times[store.SecretCoralBricksKey],
+		"ClaudeEnds":  claudeExpiry(times[store.SecretClaudeToken], now, loc),
+		"Keys":        keySettings(times, uses, extras),
 		"Codex":       s.Vault.HasPiProvider(ctx, v.User.ID, catalog.ProviderCodex),
 		"CodexSince":  times[store.SecretPiAuth],
 		"HasAgents":   len(agents) > 0,
 		"Providers":   s.providerViews(ctx, v.User.ID, times),
 		"Edit":        editProvider,
 		"EditModels":  catalog.ModelLines(editProvider),
-		"Extras":      s.extraViews(ctx, v.User.ID),
+		"Extras":      extras,
 		"APIs":        catalog.ProviderAPIs,
 	})
 }
@@ -91,21 +135,25 @@ func (s *Server) saveSecret(w http.ResponseWriter, r *http.Request, v *viewer) {
 	value := strings.TrimSpace(r.FormValue("value"))
 	if r.FormValue("remove") != "" {
 		value = ""
+	} else if value == "" {
+		// Removing asks first; an empty box must not do it by accident.
+		s.refuse(w, r, "/settings", "Paste the key first. Nothing was changed.")
+		return
 	}
 	if value != "" && strings.ContainsAny(value, " \t\r\n") {
-		s.back(w, r, "/settings", "That does not look like a token: it contains whitespace.")
+		s.refuse(w, r, "/settings", "That does not look like a token: it contains whitespace.")
 		return
 	}
 	if field == "agy" && value != "" {
-		s.back(w, r, "/settings", "Antigravity connects by signing in with Google.")
+		s.refuse(w, r, "/settings", "Antigravity connects by signing in with Google.")
 		return
 	}
 	if field == "claude" && value != "" && !strings.HasPrefix(value, "sk-ant-") {
-		s.back(w, r, "/settings", "Claude tokens from `claude setup-token` start with sk-ant-.")
+		s.refuse(w, r, "/settings", "Claude tokens from `claude setup-token` start with sk-ant-.")
 		return
 	}
 	if err := s.Vault.PutSecret(r.Context(), v.User.ID, name, value); err != nil {
-		s.back(w, r, "/settings", "Could not save: "+err.Error())
+		s.refuse(w, r, "/settings", "Could not save: "+err.Error())
 		return
 	}
 	s.Vault.ForgetSecrets(v.User.ID)
@@ -235,7 +283,7 @@ func (s *Server) agyCode(w http.ResponseWriter, r *http.Request, v *viewer) {
 
 func (s *Server) codexDisconnect(w http.ResponseWriter, r *http.Request, v *viewer) {
 	if err := s.Vault.DisconnectPiProvider(r.Context(), v.User.ID, catalog.ProviderCodex); err != nil {
-		s.back(w, r, "/settings", "Could not disconnect: "+err.Error())
+		s.refuse(w, r, "/settings", "Could not disconnect: "+err.Error())
 		return
 	}
 	s.audit(r, v, "secret.delete", store.SecretPiAuth+" openai-codex")
@@ -245,11 +293,11 @@ func (s *Server) codexDisconnect(w http.ResponseWriter, r *http.Request, v *view
 func (s *Server) addNumber(w http.ResponseWriter, r *http.Request, v *viewer) {
 	phone := store.NormalizePhone(formValue(r, "phone"))
 	if len(phone) < 8 || len(phone) > 15 {
-		s.back(w, r, "/settings", "Enter the full number with its country code, like +44 7700 900123.")
+		s.refuse(w, r, "/settings", "Enter the full number with its country code, like +44 7700 900123.")
 		return
 	}
 	if err := s.Store.AddOwnerNumber(r.Context(), v.User.ID, phone); err != nil {
-		s.back(w, r, "/settings", "Could not save: "+err.Error())
+		s.refuse(w, r, "/settings", "Could not save: "+err.Error())
 		return
 	}
 	s.audit(r, v, "number.add", "+"+phone)
@@ -259,7 +307,7 @@ func (s *Server) addNumber(w http.ResponseWriter, r *http.Request, v *viewer) {
 func (s *Server) deleteNumber(w http.ResponseWriter, r *http.Request, v *viewer) {
 	phone := store.NormalizePhone(formValue(r, "phone"))
 	if err := s.Store.DeleteOwnerNumber(r.Context(), v.User.ID, phone); err != nil {
-		s.back(w, r, "/settings", "No such number.")
+		s.refuse(w, r, "/settings", "No such number.")
 		return
 	}
 	s.audit(r, v, "number.delete", "+"+phone)
@@ -272,7 +320,7 @@ func (s *Server) saveLimits(w http.ResponseWriter, r *http.Request, v *viewer) {
 	if tz != "" {
 		loc, err := time.LoadLocation(tz)
 		if err != nil || tz == "Local" {
-			s.back(w, r, "/settings", tz+" is not a time zone name; use one like Europe/London.")
+			s.refuse(w, r, "/settings", tz+" is not a time zone name; use one like Europe/London.")
 			return
 		}
 		tz = loc.String()
@@ -282,7 +330,7 @@ func (s *Server) saveLimits(w http.ResponseWriter, r *http.Request, v *viewer) {
 		if raw := formValue(r, field); raw != "" {
 			f, err := strconv.ParseFloat(strings.TrimPrefix(raw, "$"), 64)
 			if err != nil || f < 0 || f > 1e6 {
-				s.back(w, r, "/settings", "Spending limits are amounts in dollars, such as 5 or 2.50; leave one empty for no limit.")
+				s.refuse(w, r, "/settings", "Spending limits are amounts in dollars, such as 5 or 2.50; leave one empty for no limit.")
 				return
 			}
 			caps[i] = f

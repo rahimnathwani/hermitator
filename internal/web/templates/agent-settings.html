@@ -13,13 +13,13 @@
     <label class="field"><span class="label">Name</span><input name="name" value="{{$a.Name}}" required maxlength="40"></label>
     {{template "agent-fields" $d.Fields}}
     <label class="field"><span class="label">Sleep after</span><span class="inline"><input type="number" name="idle_minutes" min="1" max="1440" value="{{minutes $a.IdleTimeout}}"> minutes without a message</span>
-      <p class="hint">Asleep, it uses no memory. Background processes survive a checkpoint.</p></label>
+      <p class="hint">Asleep, it uses no memory, and the next message wakes it with its background processes as they were.</p></label>
     <label class="field"><span class="label">Words voice notes should get right</span><input name="vocabulary" value="{{$a.Vocabulary}}" placeholder="Kaltura, whatsmeow, Sam Okafor" maxlength="500" autocomplete="off">
       <p class="hint">Names and jargon, as you would spell them; the transcriber prefers these spellings.</p></label>
     <fieldset class="field">
       <legend>Memory limit</legend>
       {{template "seg" $d.Memory}}
-      <p class="hint">Applies from the next cold boot.</p>
+      <p class="hint">Applies when it next boots: press <em>Restart</em> above to apply it now.</p>
     </fieldset>
     <p class="hint">Switching harness starts a fresh conversation in the same workspace.</p>
     <div class="savebar form-actions">

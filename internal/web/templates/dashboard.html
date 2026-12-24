@@ -6,39 +6,44 @@
     <p class="lede">Sandboxed coding agents, each asleep until you message it.</p>
   </div>
   <div class="actions">
-    {{if $d.CanCreate}}<a class="button primary" href="/agents/new">{{icon "plus"}}New agent</a>{{else}}<span class="muted small">{{$d.MaxAgents}} of {{$d.MaxAgents}} agents used</span>{{end}}
+    {{if $d.CanCreate}}<a class="button{{if $d.HasAgent}} primary{{end}}" href="/agents/new">{{icon "plus"}}New agent</a>{{else}}<span class="muted small">{{$d.MaxAgents}} of {{$d.MaxAgents}} agents used</span>{{end}}
   </div>
 </div>
+
+{{with $d.Limit}}
+<div class="callout danger">{{icon "alert"}}<span class="grow">{{.}}</span><a class="button small" href="/settings#spending">Change the limit</a></div>
+{{end}}
 
 {{if $d.ShowGuide}}
 <section class="card guide">
   <div class="card-head">
     <div>
       <h2>Get set up</h2>
-      <p>{{$d.Done}} of 4 done. Four steps, and then you can message your agent from WhatsApp.</p>
+      <p>{{if $d.Done}}{{$d.Done}} of 4 done. After the last step you can message your agent from WhatsApp.{{else}}Four steps, and then you can message your agent from WhatsApp.{{end}}</p>
     </div>
   </div>
   <div class="progress" data-done="{{$d.Done}}"><span></span></div>
   <ol class="steps">
-    <li class="{{if $d.HasAccount}}done{{end}}">
-      {{if $d.HasAccount}}{{icon "done"}}{{else}}{{icon "circle"}}{{end}}
-      <span><strong>Link a WhatsApp number</strong><span class="muted">The number your agents use, linked the way WhatsApp Web is.</span></span>
-      {{if not $d.HasAccount}}<a class="button small" href="/accounts">Link a number</a>{{end}}
-    </li>
-    <li class="{{if $d.HasModel}}done{{end}}">
-      {{if $d.HasModel}}{{icon "done"}}{{else}}{{icon "circle"}}{{end}}
-      <span><strong>Add model credentials</strong><span class="muted">A Claude token for Claude Code, or a ChatGPT login or an API key for pi.</span></span>
-      {{if not $d.HasModel}}<a class="button small" href="/settings">Add credentials</a>{{end}}
-    </li>
+    {{$next := true}}
     <li class="{{if $d.HasAgent}}done{{end}}">
       {{if $d.HasAgent}}{{icon "done"}}{{else}}{{icon "circle"}}{{end}}
       <span><strong>Create an agent</strong><span class="muted">Its own Linux machine, asleep until it has work.</span></span>
-      {{if and (not $d.HasAgent) $d.CanCreate}}<a class="button small" href="/agents/new">New agent</a>{{end}}
+      {{if not $d.HasAgent}}{{if $d.CanCreate}}<a class="button small{{if $next}} primary{{end}}" href="/agents/new">New agent</a>{{end}}{{$next = false}}{{end}}
+    </li>
+    <li class="{{if $d.HasModel}}done{{end}}">
+      {{if $d.HasModel}}{{icon "done"}}{{else}}{{icon "circle"}}{{end}}
+      <span><strong>Connect a model</strong><span class="muted">Sign in with Claude, ChatGPT or Google, or paste an API key.</span></span>
+      {{if not $d.HasModel}}<a class="button small{{if $next}} primary{{end}}" href="/settings#models">Connect</a>{{$next = false}}{{end}}
+    </li>
+    <li class="{{if $d.HasAccount}}done{{end}}">
+      {{if $d.HasAccount}}{{icon "done"}}{{else}}{{icon "circle"}}{{end}}
+      <span><strong>Connect WhatsApp</strong><span class="muted">A number for your agents, your own number, or an agent you make in WhatsApp.</span></span>
+      {{if not $d.HasAccount}}<a class="button small{{if $next}} primary{{end}}" href="/accounts">Connect</a>{{$next = false}}{{end}}
     </li>
     <li class="{{if $d.HasLink}}done{{end}}">
       {{if $d.HasLink}}{{icon "done"}}{{else}}{{icon "circle"}}{{end}}
       <span><strong>Link a chat</strong><span class="muted">Send the agent's <code>/link</code> code from your own WhatsApp.</span></span>
-      {{if and $d.HasAgent (not $d.HasLink)}}{{with index $d.Agents 0}}<a class="button small" href="/agents/{{.ID}}/chats">Get the code</a>{{end}}{{end}}
+      {{if and $d.HasAgent $d.HasAccount (not $d.HasLink)}}{{with index $d.Agents 0}}<a class="button small{{if $next}} primary{{end}}" href="/agents/{{.ID}}/chats">Get the code</a>{{end}}{{end}}
     </li>
   </ol>
 </section>
@@ -67,14 +72,5 @@
     {{range .}}{{template "agent-row" .}}{{end}}
   </ul>
 </section>
-{{else}}
-{{if not $d.ShowGuide}}
-<section class="card empty">
-  <div class="tile">{{icon "agents"}}</div>
-  <h2>No agents yet</h2>
-  <p>Create one to get a sandboxed coding agent you can message from WhatsApp.</p>
-  <a class="button primary" href="/agents/new">{{icon "plus"}}New agent</a>
-</section>
-{{end}}
 {{end}}
 {{end}}

@@ -11,18 +11,19 @@ import (
 	"time"
 
 	"github.com/rahimnathwani/hermitator/internal/catalog"
-	"github.com/rahimnathwani/hermitator/internal/sandbox"
 	"github.com/rahimnathwani/hermitator/internal/store"
 )
 
 // page is what every full-page template receives.
 type page struct {
-	Title   string
-	Nav     string
-	V       *viewer
-	Flash   string
-	Version string // the asset version, for cache-busting URLs
-	Data    any
+	Title string
+	Nav   string
+	V     *viewer
+	Flash *flash
+	// Attention names the sections of the menu with something to fix.
+	Attention map[string]bool
+	Version   string // the asset version, for cache-busting URLs
+	Data      any
 }
 
 var funcs = template.FuncMap{
@@ -32,6 +33,9 @@ var funcs = template.FuncMap{
 		}
 		return humanDuration(time.Since(t)) + " ago"
 	},
+	// since is how long something has been going on.
+	"since":    func(t time.Time) string { return humanDuration(time.Since(t)) },
+	"failed":   func(msg string) *flash { return &flash{Text: msg, Error: true} },
 	"until":    func(t time.Time) string { return humanDuration(time.Until(t)) },
 	"dur":      humanDuration,
 	"triggers": triggerChoice,
@@ -57,6 +61,8 @@ var funcs = template.FuncMap{
 			return "Failed"
 		case "aborted":
 			return "Stopped"
+		case "":
+			return ""
 		}
 		return strings.ToUpper(s[:1]) + s[1:]
 	},
@@ -81,18 +87,18 @@ var funcs = template.FuncMap{
 		}
 		return strings.ToUpper(email[:1])
 	},
-	"ms": func(n int) string { return humanDuration(time.Duration(n) * time.Millisecond) },
-	"stateLabel": func(state string, busy bool) string {
-		switch {
-		case busy:
-			return "working"
-		case state == sandbox.Running:
-			return "awake"
-		case state == sandbox.Checkpointed:
-			return "checkpointed"
-		default:
-			return "stopped"
+	"ms":          func(n int) string { return humanDuration(time.Duration(n) * time.Millisecond) },
+	"stateLabel":  stateLabel,
+	"stateDetail": stateDetail,
+	// wake says what a turn had to do to get its sandbox running.
+	"wake": func(how string) string {
+		switch how {
+		case "warm":
+			return "already awake"
+		case "cold":
+			return "booted"
 		}
+		return how
 	},
 	"harness": func(h string) string {
 		switch h {
@@ -176,16 +182,23 @@ func (s *Server) parseTemplates() error {
 
 // render writes a full page.
 func (s *Server) render(w http.ResponseWriter, r *http.Request, v *viewer, name, title, nav string, data any) {
+	s.renderCode(w, r, v, http.StatusOK, name, title, nav, data)
+}
+
+func (s *Server) renderCode(w http.ResponseWriter, r *http.Request, v *viewer, code int, name, title, nav string, data any) {
 	p := page{Title: title, Nav: nav, V: v, Flash: s.takeFlash(w, r), Version: s.assetV, Data: data}
-	s.write(w, s.pages[name], "layout", p)
+	if v != nil && !v.User.IsAdmin() {
+		p.Attention = s.attention(r.Context(), v.User.ID)
+	}
+	s.write(w, code, s.pages[name], "layout", p)
 }
 
 // partial writes one named template from partials.html.
 func (s *Server) partial(w http.ResponseWriter, name string, data any) {
-	s.write(w, s.pages["partials"], name, data)
+	s.write(w, http.StatusOK, s.pages["partials"], name, data)
 }
 
-func (s *Server) write(w http.ResponseWriter, t *template.Template, name string, data any) {
+func (s *Server) write(w http.ResponseWriter, code int, t *template.Template, name string, data any) {
 	if t == nil {
 		http.Error(w, "missing template", http.StatusInternalServerError)
 		return
@@ -197,13 +210,20 @@ func (s *Server) write(w http.ResponseWriter, t *template.Template, name string,
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(code)
 	buf.WriteTo(w)
 }
 
 // fail shows an error page.
 func (s *Server) fail(w http.ResponseWriter, r *http.Request, v *viewer, code int, msg string) {
-	w.WriteHeader(code)
-	s.render(w, r, v, "error.html", http.StatusText(code), "", msg)
+	title := "Something went wrong"
+	switch code {
+	case http.StatusNotFound:
+		title = "Not found"
+	case http.StatusForbidden:
+		title = "Not available"
+	}
+	s.renderCode(w, r, v, code, "error.html", title, "", msg)
 }
 
 func formValue(r *http.Request, key string) string { return strings.TrimSpace(r.FormValue(key)) }

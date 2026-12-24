@@ -2,60 +2,34 @@
 {{$d := .Data}}{{$a := $d.Agent}}
 {{template "agent-head" $d}}
 <div class="columns">
+  <div class="stack">
   <section class="card console">
     <div class="card-head"><div><h2>Activity</h2><p>Live: each message, and what the agent does with it.</p></div>
       {{if $a.Routes}}
       <label class="thread-pick" title="Each chat has its own conversation. What you type here continues the one you pick; the reply shows only here.">
-        <span class="muted small">Continue</span>
+        <span class="muted small">Conversation</span>
         <select name="thread" form="composer" data-keep aria-label="Conversation to continue">
-          <option value="">the console's own</option>
+          <option value="">Web console</option>
           {{range $a.Routes}}<option value="{{.AccountID}}/{{.ChatJID}}">{{if .ChatName}}{{.ChatName}}{{else}}{{.ChatJID}}{{end}}</option>{{end}}
         </select>
       </label>
       {{end}}
     </div>
     <div class="log" data-mount="log" data-src="/agents/{{$a.ID}}/events" aria-live="polite">
-      <p class="empty-log">Nothing yet. When a message reaches {{$a.Name}}, from WhatsApp or from the box below, you can watch it work here.</p>
+      {{with $d.Running}}
+      <div class="entry turn"><span class="when">{{since .StartedAt}}</span><div class="body">{{or (clip 600 .Input) "(attachment)"}}</div></div>
+      <div class="entry meta"><span class="when"></span><div class="body">Started {{ago .StartedAt}}, before you opened this page. Its next steps show up here.</div></div>
+      {{else}}
+      <p class="empty-log">{{if $d.Turns}}Waiting for the next message. When one arrives, from WhatsApp or from the box below, you can watch {{$a.Name}} work here. Earlier ones are under <a href="#recent-turns">Recent turns</a>.
+        {{- else}}Nothing yet. When a message reaches {{$a.Name}}, from WhatsApp or from the box below, you can watch it work here.{{end}}</p>
+      {{end}}
     </div>
+    <p class="log-note" data-log-note role="status" hidden></p>
     <form method="post" action="/agents/{{$a.ID}}/prompt" class="composer" id="composer" data-reset hx-swap="none">
       <textarea name="text" rows="1" placeholder="Message {{$a.Name}}…" aria-label="Message" required></textarea>
       <button class="primary icon-only" title="Send (Ctrl or ⌘ + Enter)" aria-label="Send">{{icon "send"}}</button>
     </form>
   </section>
-
-  <div class="stack">
-    <section class="card">
-      <div class="card-head"><h2>Details</h2><a href="/agents/{{$a.ID}}/settings">Edit</a></div>
-      <dl class="dl">
-        <dt>Status</dt><dd><span data-agent-state>{{template "state" (stateLabel $a.State $a.Busy)}}</span></dd>
-        <dt>Harness</dt><dd>{{harness $a.Harness}}{{if eq $a.Harness "pi"}} · {{provider $a.PiProvider}}{{end}}</dd>
-        <dt>Model</dt><dd>{{if $a.Model}}{{$a.Model}}{{else}}<span class="muted">default</span>{{end}}</dd>
-        <dt>Effort</dt><dd>{{if $a.Effort}}{{$a.Effort}}{{else}}<span class="muted">default</span>{{end}}</dd>
-        <dt>Sleeps after</dt><dd>{{minutes $a.IdleTimeout}} min idle</dd>
-        <dt>Memory</dt><dd>{{memory $a.MemoryMB}}</dd>
-        <dt>Image</dt><dd><span class="mono">{{$a.Image}}</span>{{with $d.NewerImage}}<br><a class="small" href="/agents/{{$a.ID}}/settings">Update available</a>{{end}}{{with $d.OwnCopies}}<br><a class="small" href="/agents/{{$a.ID}}/settings">Runs its own {{range $i, $c := .}}{{if $i}} and {{end}}{{$c.Name}}{{end}}</a>{{end}}</dd>
-        <dt>Address</dt><dd class="mono">{{$a.IP}}</dd>
-        <dt>Created</dt><dd>{{ago $a.CreatedAt}}</dd>
-      </dl>
-    </section>
-
-    <section class="card">
-      <div class="card-head"><h2>Chats</h2><a href="/agents/{{$a.ID}}/chats">Manage</a></div>
-      {{with $a.Routes}}
-      <ul class="mini-routes">
-        {{range .}}
-        <li><span class="tile">{{icon "chat"}}</span><span><strong>{{if .ChatName}}{{.ChatName}}{{else}}{{.ChatJID}}{{end}}</strong><span class="sub">You: {{triggerLabel .OwnerTrigger}} · others: {{triggerLabel .OthersTrigger}}{{if .Held}} · {{.Held}} waiting{{end}}{{if .Tokens}} · {{tokens .Tokens}} tokens{{end}}</span></span></li>
-        {{end}}
-      </ul>
-      {{else}}
-      {{if $d.Accounts}}
-      <p class="muted small">Not in any chat yet. To start, send this from your WhatsApp:</p>
-      {{template "link-code" $d}}
-      {{else}}
-      <p class="muted small">Not in any chat yet. <a href="/accounts">Link a WhatsApp number</a> first.</p>
-      {{end}}
-      {{end}}
-    </section>
 
     <section class="card">
       <div class="card-head"><h2>Scheduled</h2></div>
@@ -63,7 +37,7 @@
       <ul class="tasks">
         {{range .}}
         <li>
-          <span class="task-main"><strong>{{.Name}}</strong><span class="sub">{{.When}} · {{if .Paused}}paused{{else}}next {{.Next}}{{end}} · set by {{if eq .CreatedBy "agent"}}{{$a.Name}}{{else}}you{{end}}</span></span>
+          <span class="task-main"><strong>{{.Name}}</strong><span class="sub" title="{{with .Cron}}cron {{.}}{{end}}">{{capital .When}} · {{if .Paused}}paused{{else}}next {{.Next}}{{end}} · set by {{if eq .CreatedBy "agent"}}{{$a.Name}}{{else}}you{{end}}</span>{{if .CheckFailing}}<span class="sub problem" title="{{.Check}}">{{icon "alert"}}Its check command fails, so it does not run</span>{{end}}</span>
           <span class="row-actions">
             <form method="post" action="/agents/{{$a.ID}}/tasks/{{.ID}}/{{if .Paused}}resume{{else}}pause{{end}}"><button class="small">{{if .Paused}}Resume{{else}}Pause{{end}}</button></form>
             <form method="post" action="/agents/{{$a.ID}}/tasks/{{.ID}}/delete" data-confirm="Delete task" data-confirm-title="Delete “{{.Name}}”?">
@@ -83,23 +57,62 @@
       <p class="hint">In the chat, <code>/tasks</code> lists, pauses and deletes them.</p>
     </section>
   </div>
+
+  <div class="stack">
+    <section class="card">
+      <div class="card-head"><h2>Details</h2><a href="/agents/{{$a.ID}}/settings">Edit</a></div>
+      <dl class="dl">
+        <dt>Status</dt><dd><span data-agent-state>{{template "state" (stateLabel $a.State $a.Busy)}}</span><span class="sub" data-agent-detail>{{stateDetail $a.State $a.Busy}}</span></dd>
+        <dt>Harness</dt><dd>{{harness $a.Harness}}{{if eq $a.Harness "pi"}} · {{provider $a.PiProvider}}{{end}}</dd>
+        <dt>Model</dt><dd>{{if $a.Model}}{{$a.Model}}{{else}}<span class="muted">default</span>{{end}}</dd>
+        <dt>{{if eq $a.Harness "claude"}}Effort{{else}}Thinking{{end}}</dt><dd>{{if $a.Effort}}{{$a.Effort}}{{else}}<span class="muted">default</span>{{end}}</dd>
+        <dt>Sleeps after</dt><dd>{{minutes $a.IdleTimeout}} min idle</dd>
+        <dt>Memory</dt><dd>{{memory $a.MemoryMB}}</dd>
+        <dt>Image</dt><dd><span class="mono">{{$a.Image}}</span>{{with $d.NewerImage}}<br><a class="small" href="/agents/{{$a.ID}}/settings">Update available</a>{{end}}{{with $d.OwnCopies}}<br><a class="small" href="/agents/{{$a.ID}}/settings">Runs its own {{range $i, $c := .}}{{if $i}} and {{end}}{{$c.Name}}{{end}}</a>{{end}}</dd>
+        <dt>Address</dt><dd class="mono">{{$a.IP}}</dd>
+        <dt>Created</dt><dd>{{ago $a.CreatedAt}}</dd>
+      </dl>
+    </section>
+
+    <section class="card">
+      <div class="card-head"><h2>Chats</h2><a href="/agents/{{$a.ID}}/chats">Manage</a></div>
+      {{with $a.Answers}}<p class="muted small">Answers you directly on {{join . ", "}}.</p>{{end}}
+      {{with $a.Routes}}
+      <ul class="mini-routes">
+        {{range .}}
+        <li><span class="tile">{{icon "chat"}}</span><span><strong>{{if .ChatName}}{{.ChatName}}{{else}}{{.ChatJID}}{{end}}</strong><span class="sub">You: {{triggerLabel .OwnerTrigger}} · others: {{triggerLabel .OthersTrigger}}{{if .Held}} · {{.Held}} waiting{{end}}{{if .Tokens}} · {{tokens .Tokens}} tokens{{end}}</span></span></li>
+        {{end}}
+      </ul>
+      {{else}}
+      {{if $d.LinkVia}}
+      <p class="muted small">{{if $a.Answers}}To add another chat{{else}}Not in any chat yet. To start{{end}}, send this from your WhatsApp:</p>
+      {{template "link-code" $d}}
+      {{else if $a.Answers}}
+      {{else if $d.Accounts}}
+      <p class="muted small">Not in any chat yet. <a href="/accounts">Choose it under WhatsApp</a> to answer one of your WhatsApp agents, or link a number there.</p>
+      {{else}}
+      <p class="muted small">Not in any chat yet. <a href="/accounts">Link a WhatsApp number</a> first.</p>
+      {{end}}
+      {{end}}
+    </section>
+  </div>
 </div>
 
-<section class="card flush section">
+<section class="card flush section" id="recent-turns" hx-get="/agents/{{$a.ID}}" hx-select="#recent-turns" hx-trigger="turns from:body" hx-swap="outerHTML">
   <div class="card-head"><div><h2>Recent turns</h2><p>The last 30. Cost is what each turn would cost at API prices, not what a subscription charges.</p></div></div>
   {{if $d.Turns}}
   <div class="table-wrap">
   <table class="table-cards turns">
-    <thead><tr><th>When</th><th>Result</th><th>Message</th><th>Reply</th><th class="num">Tools</th><th>Wake</th><th class="num">Took</th><th class="num">Cost</th></tr></thead>
+    <thead><tr><th>When</th><th>Result</th><th>Message</th><th>Reply</th><th class="num">Tools</th><th title="What the turn had to do to get the sandbox running, and how long that took">Sandbox</th><th class="num">Took</th><th class="num">Cost</th></tr></thead>
     <tbody>
     {{range $d.Turns}}
       <tr>
         <td class="when nowrap" title="{{.StartedAt}}">{{ago .StartedAt}}</td>
         <td class="result nowrap"><span class="status status-{{.Status}}">{{turnStatus .Status}}</span>{{with .Model}}<span class="sub">{{.}}</span>{{end}}</td>
         <td class="text input">{{clip 160 .Input}}</td>
-        <td class="text output">{{clip 240 .Output}}</td>
+        <td class="text output">{{if .Output}}{{clip 240 .Output}}{{else if eq .Status "running"}}<span class="muted">Working on it…</span>{{else if eq .Status "ok"}}<span class="muted">No reply</span>{{end}}</td>
         <td class="num stat" data-label="tools">{{.Tools}}</td>
-        <td class="nowrap stat" data-label="wake">{{.Wake}}{{if .WakeMS}} <span class="muted">{{ms .WakeMS}}</span>{{end}}</td>
+        <td class="nowrap stat" data-label="sandbox">{{wake .Wake}}{{if and .WakeMS (ne .Wake "warm")}} <span class="muted">{{ms .WakeMS}}</span>{{end}}</td>
         <td class="num stat" data-label="took">{{dur .Duration}}</td>
         <td class="num stat" data-label="cost">{{money .CostUSD}}</td>
       </tr>

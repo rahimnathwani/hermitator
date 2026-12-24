@@ -12,16 +12,17 @@
 <section class="card">
   {{if $d.CanCreate}}
   <form method="post" action="/agents" class="new-agent">
-    <label class="field"><span class="label">Name</span><input name="name" required maxlength="40" placeholder="frontend" pattern="[\p{L}\p{N}][\p{L}\p{N} ._\-]{0,39}" autofocus>
+    {{with $d.Refused}}<div class="callout danger" role="alert">{{icon "alert"}}<span>{{.}}</span></div>{{end}}
+    <label class="field"><span class="label">Name</span><input name="name" value="{{$d.Name}}" required maxlength="40" placeholder="frontend" pattern="[\p{L}\p{N}][\p{L}\p{N} ._\-]{0,39}" autofocus>
       <p class="hint">Up to 40 letters, digits, spaces, dots, dashes or underscores. In a group, typing <code>@name</code> mentions it.</p></label>
     {{template "agent-fields" $d.Fields}}
-    <label class="field"><span class="label">Start from a repository <span class="muted">(optional)</span></span><input name="repo" placeholder="owner/repo or https://…" maxlength="300" autocomplete="off" spellcheck="false">
-      <p class="hint">Cloned into <code>/workspace</code>. Private GitHub repositories use your GitHub token from Settings{{if not $d.GitHub}}, which is not set up yet{{end}}.</p></label>
-    <fieldset class="field">
+    <label class="field"><span class="label">Start from a repository <span class="muted">(optional)</span></span><input name="repo" value="{{$d.Repo}}" placeholder="owner/repo or https://…" maxlength="300" autocomplete="off" spellcheck="false">
+      <p class="hint">Cloned into <code>/workspace</code>. Private GitHub repositories use your GitHub token{{if not $d.GitHub}}, which is not set up yet: add it in <a href="/settings#github">Settings</a>{{end}}.</p></label>
+    <fieldset class="field with-repo">
       <legend>After cloning</legend>
       <div class="seg">
-        <label><input type="radio" name="setup" value="on" checked><span>set it up</span></label>
-        <label><input type="radio" name="setup" value="off"><span>just clone</span></label>
+        <label><input type="radio" name="setup" value="on"{{if not $d.JustClone}} checked{{end}}><span>set it up</span></label>
+        <label><input type="radio" name="setup" value="off"{{if $d.JustClone}} checked{{end}}><span>just clone</span></label>
       </div>
       <p class="hint">Setting up: the agent reads the repository, installs what it needs, runs the tests and reports back here. That is one turn on your model.</p>
     </fieldset>
@@ -30,7 +31,7 @@
       <legend>Image</legend>
       <div class="seg">
         {{- range $i, $img := $d.Images}}
-        <label><input type="radio" name="image" value="{{$img}}"{{if eq $i 0}} checked{{end}}><span>{{$img}}</span></label>
+        <label><input type="radio" name="image" value="{{$img}}"{{if or (eq $img $d.Image) (and (not $d.Image) (eq $i 0))}} checked{{end}}><span>{{$img}}</span></label>
         {{- end}}
       </div>
     </fieldset>
@@ -44,7 +45,7 @@
   <div class="empty">
     <div class="tile">{{icon "agents"}}</div>
     <h2>You have reached your limit</h2>
-    <p>Your account allows {{$d.MaxAgents}} agents. Delete one, or ask an admin for a higher limit.</p>
+    <p>Your account allows {{$d.MaxAgents}} agent{{if ne $d.MaxAgents 1}}s{{end}}. Delete one, or ask an admin for a higher limit.</p>
     <a class="button" href="/">Back to your agents</a>
   </div>
   {{end}}

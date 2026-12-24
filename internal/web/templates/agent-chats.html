@@ -5,23 +5,26 @@
 <section class="card">
   <div class="card-head">
     <div><h2>Link a chat</h2><p>Send this code in a WhatsApp chat to hand that chat to {{$a.Name}}.</p></div>
-    {{if $d.Accounts}}<form method="post" action="/agents/{{$a.ID}}/link-code"><button class="small">{{icon "restart"}}New code</button></form>{{end}}
+    {{if $d.LinkVia}}<form method="post" action="/agents/{{$a.ID}}/link-code"><button class="small">{{icon "restart"}}New code</button></form>{{end}}
   </div>
-  {{if $d.Accounts}}
+  {{if $d.LinkVia}}
   {{template "link-code" $d}}
+  {{else if $d.Accounts}}
+  <div class="callout">{{icon "info"}}<span class="grow">Codes go to a linked number, and none is linked right now. For an agent you made in WhatsApp, choose which agent answers it instead.</span><a class="button small" href="/accounts">Open WhatsApp</a></div>
   {{else}}
-  <div class="callout">{{icon "info"}}<span><a href="/accounts">Link a WhatsApp number</a> first. Your agents talk through it.</span></div>
+  <div class="callout">{{icon "info"}}<span class="grow">Connect WhatsApp first. Your agents talk through it.</span><a class="button small" href="/accounts">Connect</a></div>
   {{end}}
 </section>
 
 <section class="card">
   <div class="card-head"><div><h2>Linked chats</h2><p>Choose who wakes the agent in each chat. Messages that do not wake it are kept, and reach it as context with the next one that does.</p></div></div>
+  {{with $a.Answers}}<div class="callout">{{icon "chat"}}<span class="grow">{{$a.Name}} also answers your direct messages on {{join . ", "}}.</span><a class="button small" href="/accounts">Change</a></div>{{end}}
   {{with $a.Routes}}
   <ul class="routes">
     {{range .}}
     <li class="route">
       <div class="route-head">
-        <span><strong>{{if .ChatName}}{{.ChatName}}{{else}}{{.ChatJID}}{{end}}</strong><span class="muted small">via {{.Account}}{{if .Held}} · {{.Held}} waiting{{end}}</span></span>
+        <span><strong>{{if .ChatName}}{{.ChatName}}{{else}}{{.ChatJID}}{{end}}</strong><span class="muted small">via {{.Account}}{{if .Held}} · {{.Held}} message{{if gt .Held 1}}s{{end}} kept for its next turn{{end}}</span></span>
         <form method="post" action="/agents/{{$a.ID}}/routes/delete" data-confirm="Unlink chat" data-confirm-title="Unlink {{if .ChatName}}{{.ChatName}}{{else}}this chat{{end}}?">
           <input type="hidden" name="account" value="{{.AccountID}}"><input type="hidden" name="chat" value="{{.ChatJID}}">
           <template data-confirm-body>
@@ -38,10 +41,6 @@
         <input type="hidden" name="account" value="{{.AccountID}}"><input type="hidden" name="chat" value="{{.ChatJID}}">
         <span class="label">You wake it</span>{{template "seg" (triggers "owner" .OwnerTrigger)}}
         <span class="label">Others wake it</span>{{template "seg" (triggers "others" .OthersTrigger)}}
-        <div class="form-actions"><button class="small" data-save>Save</button><span class="unsaved">Unsaved</span></div>
-      </form>
-      <form method="post" action="/agents/{{$a.ID}}/routes/history" class="triggers" data-track>
-        <input type="hidden" name="account" value="{{.AccountID}}"><input type="hidden" name="chat" value="{{.ChatJID}}">
         <span class="label">Keep history</span>
         <div class="seg">
           <label><input type="radio" name="history" value="off"{{if not .History}} checked{{end}}><span>off</span></label>
@@ -52,13 +51,13 @@
     </li>
     {{end}}
   </ul>
-  <p class="hint">With history on, every message in the chat, other people's included, is kept in a file in the agent's <code>/shared/chats</code>, so it can look things up. Turning it off stops that; what was kept stays until you ask the agent to delete it.</p>
-  <p class="hint">Mentioning it means an @mention of its number, a reply to one of its messages, or typing <code>@{{$a.Name}}</code>.</p>
+  <p class="hint"><strong>Keep history:</strong> when on, every message in the chat, other people's included, is kept in a file in the agent's <code>/shared/chats</code>, so it can look things up. Turning it off keeps what is already there until you ask the agent to delete it.</p>
+  <p class="hint"><strong>When mentioned</strong> means an @mention of its number, a reply to one of its messages, or typing <code>@{{$a.Name}}</code>.</p>
   {{else}}
   <div class="empty">
     <div class="tile">{{icon "chat"}}</div>
     <h2>No chats yet</h2>
-    <p>Send the code above from your own WhatsApp: to the agent's number directly, or in a group that includes it.</p>
+    <p>{{if $d.LinkVia}}Send the code above from your own WhatsApp: to the agent's number directly, or in a group that includes it.{{else}}Chats show up here once WhatsApp is connected and you send the agent's code.{{end}}</p>
   </div>
   {{end}}
 </section>
@@ -67,12 +66,12 @@
   <div class="card-head"><div><h2>Conversations</h2><p>Each chat has its own conversation with {{$a.Name}}, and the web console one more; files and its memory file are shared by all of them. A conversation's size is what each turn re-reads, so a long one is summarised before the agent sleeps.</p></div></div>
   <ul class="conversations">
     <li>
-      <span><strong>Web console</strong><span class="sub">{{if $a.ConsoleTokens}}{{tokens $a.ConsoleTokens}} tokens{{else}}small, or not started{{end}}</span></span>
+      <span><strong>Web console</strong><span class="sub">{{if $a.ConsoleTokens}}{{tokens $a.ConsoleTokens}} tokens{{else}}short, or not started{{end}}</span></span>
       {{template "new-conversation" (newConversation $a.Agent.ID "" "the web console")}}
     </li>
     {{range $a.Routes}}
     <li>
-      <span><strong>{{if .ChatName}}{{.ChatName}}{{else}}{{.ChatJID}}{{end}}</strong><span class="sub">{{if .Tokens}}{{tokens .Tokens}} tokens{{else}}small, or not started{{end}}</span></span>
+      <span><strong>{{if .ChatName}}{{.ChatName}}{{else}}{{.ChatJID}}{{end}}</strong><span class="sub">{{if .Tokens}}{{tokens .Tokens}} tokens{{else}}short, or not started{{end}}</span></span>
       {{template "new-conversation" (newConversation $a.Agent.ID (printf "%s/%s" .AccountID .ChatJID) (or .ChatName "this chat"))}}
     </li>
     {{end}}

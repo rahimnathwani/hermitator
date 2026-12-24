@@ -358,10 +358,10 @@ func (s *Service) sendCode(p pending, login, code string) error {
 // is about to stop working; saving a new token clears them.
 const ClaudeExpiryNotice = "claude-expiry"
 
-// claudeTokenLife is how long a token from `claude setup-token` lasts. A
+// ClaudeTokenLife is how long a token from `claude setup-token` lasts. A
 // pasted token may have been made before it was saved, so warnings say
 // "around".
-const claudeTokenLife = 365 * 24 * time.Hour
+const ClaudeTokenLife = 365 * 24 * time.Hour
 
 // claudeWarnings are how long before expiry the owner is told, shortest
 // first; 0 is the notice that it has probably expired.
@@ -395,7 +395,7 @@ func (s *Service) WarnExpiry(ctx context.Context, now time.Time) {
 		if !ok || saved.IsZero() {
 			continue
 		}
-		expires := saved.Add(claudeTokenLife)
+		expires := saved.Add(ClaudeTokenLife)
 		left := expires.Sub(now)
 		// The tightest warning that applies; sending it covers the looser
 		// ones too, so a token found late is warned about once.

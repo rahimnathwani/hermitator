@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"strings"
 	"time"
 
 	"github.com/rahimnathwani/hermitator/internal/store"
@@ -39,6 +40,12 @@ func (m *Manager) overCap(ctx context.Context, ag *store.Agent) string {
 		}
 	}
 	return ""
+}
+
+// OverLimit is why an agent's owner can start no turns, or "" when they
+// can, for the panel.
+func (m *Manager) OverLimit(ctx context.Context, ag *store.Agent) string {
+	return strings.TrimPrefix(m.overCap(ctx, ag), "💸 ")
 }
 
 // allowance is what the agent's owner may still spend before a cap, or 0

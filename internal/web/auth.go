@@ -29,8 +29,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	next := safeNext(r.FormValue("next"))
 	again := func(msg string) {
-		w.WriteHeader(http.StatusUnauthorized)
-		s.render(w, r, nil, "login.html", "Log in", "", map[string]string{"Next": next, "Error": msg, "Email": r.FormValue("email")})
+		s.renderCode(w, r, nil, http.StatusUnauthorized, "login.html", "Log in", "", map[string]string{"Next": next, "Error": msg, "Email": r.FormValue("email")})
 	}
 	if !s.limiter.allow(clientIP(r), 10, 10*time.Minute) {
 		again("Too many attempts. Wait a few minutes and try again.")
@@ -74,23 +73,27 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) changePassword(w http.ResponseWriter, r *http.Request, v *viewer) {
+	home := "/settings"
+	if v.User.IsAdmin() {
+		home = "/admin/users" // admins have no Settings page
+	}
 	// Always the real user's password, even while impersonating.
 	if !auth.CheckPassword(v.Actor.PasswordHash, r.FormValue("current")) {
-		s.back(w, r, "/settings", "Your current password was wrong.")
+		s.refuse(w, r, home, "Your current password was wrong.")
 		return
 	}
 	if r.FormValue("new") != r.FormValue("confirm") {
-		s.back(w, r, "/settings", "The new passwords did not match.")
+		s.refuse(w, r, home, "The new passwords did not match.")
 		return
 	}
 	hash, err := auth.HashPassword(r.FormValue("new"))
 	if err != nil {
-		s.back(w, r, "/settings", err.Error())
+		s.refuse(w, r, home, sentence(err))
 		return
 	}
 	// SetPassword ends every session, including this one; start a new one.
 	if err := s.Store.SetPassword(r.Context(), v.Actor.ID, hash); err != nil {
-		s.back(w, r, "/settings", "Could not change the password: "+err.Error())
+		s.refuse(w, r, home, "Could not change the password: "+err.Error())
 		return
 	}
 	s.audit(r, v, "user.password", "")
@@ -101,5 +104,5 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request, v *viewe
 		HttpOnly: true, Secure: s.secureCookies(), SameSite: http.SameSiteLaxMode,
 	})
 	s.setFlash(w, "Password changed. Other browsers have been logged out.")
-	http.Redirect(w, r, "/settings", http.StatusSeeOther)
+	http.Redirect(w, r, home, http.StatusSeeOther)
 }

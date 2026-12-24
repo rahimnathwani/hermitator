@@ -7,6 +7,8 @@
   </div>
 </div>
 <div class="columns even" data-mount="pair" data-src="/accounts/pair/{{.Data.ID}}/events">
+  <div class="callout danger span" data-ended role="alert" hidden>{{icon "alert"}}<span class="grow" data-ended-text></span><form method="post" action="/accounts/pair"><button class="small">Start again</button></form></div>
+  <div class="callout ok span" data-linked role="status" hidden>{{icon "done"}}<span>Linked. Taking you back…</span></div>
   <section class="card">
     <div class="card-head"><h2>Scan the QR code</h2></div>
     <ol class="numbered">
@@ -15,6 +17,7 @@
       <li><span>Point the phone at this code.</span></li>
     </ol>
     <div class="qr" data-qr><p>Getting a code from WhatsApp…</p></div>
+    <p class="hint" data-qr-hint>The code changes every few seconds; the newest one always shows here.</p>
   </section>
   <section class="card">
     <div class="card-head"><div><h2>Or use the phone number</h2><p>If you cannot scan, enter the number and type the code into WhatsApp under <strong>Link with phone number instead</strong>.</p></div></div>

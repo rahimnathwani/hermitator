@@ -1,18 +1,30 @@
 {{define "state"}}<span class="state state-{{.}}">{{capital .}}</span>{{end}}
 
+{{define "toast"}}<div class="toast{{if .Error}} toast-error{{end}}" role="{{if .Error}}alert{{else}}status{{end}}" data-toast>{{if .Error}}{{icon "alert"}}{{else}}{{icon "check"}}{{end}}<span>{{.Text}}</span><button type="button" aria-label="Dismiss" data-dismiss>{{icon "x"}}</button></div>{{end}}
+
 {{define "agent-row"}}
 <li class="list-row" id="agent-{{.ID}}" hx-get="/agents/{{.ID}}/card" hx-trigger="every 5s" hx-swap="outerHTML">
   <a href="/agents/{{.ID}}">
     <span class="list-main">
       <span class="tile">{{icon "agents"}}</span>
-      <span><strong>{{.Name}}</strong><span class="sub">{{template "agent-model" .Agent}}</span></span>
+      <span><strong>{{.Name}}</strong><span class="sub">{{template "agent-model" .Agent}}</span>
+        {{- with .Problems}}{{with index . 0}}<span class="sub problem{{if .Soft}} soft{{end}}" title="{{.Text}}">{{icon "alert"}}{{.Short}}</span>{{end}}{{end}}</span>
     </span>
-    <span class="list-state">{{template "state" (stateLabel .State .Busy)}}</span>
-    <span class="list-cell list-chats">{{with .Routes}}{{len .}} chat{{if gt (len .) 1}}s{{end}}{{else}}No chats{{end}}{{if .Status.Queued}} · {{.Status.Queued}} queued{{end}}</span>
-    <span class="list-cell list-when">{{if .LastActive.IsZero}}Never active{{else}}{{ago .LastActive}}{{end}}</span>
+    <span class="list-state" title="{{stateDetail .State .Busy}}">{{template "state" (stateLabel .State .Busy)}}</span>
+    <span class="list-cell list-chats">{{if .Routes}}{{len .Routes}} chat{{if gt (len .Routes) 1}}s{{end}}{{else if .Answers}}{{index .Answers 0}}{{else}}No chats{{end}}</span>
+    <span class="list-cell list-when">{{if .Busy}}{{if .Status.Since.IsZero}}Now{{else}}For {{since .Status.Since}}{{end}}{{if .Status.Queued}}, {{.Status.Queued}} waiting{{end}}{{else if .LastActive.IsZero}}Not used yet{{else}}{{ago .LastActive}}{{end}}</span>
     {{icon "chevron"}}
   </a>
 </li>
+{{end}}
+
+{{define "problems"}}
+{{- range .Agent.Problems}}
+<div class="callout {{if .Soft}}warn{{else}}danger{{end}}">{{icon "alert"}}<span class="grow">{{.Text}}</span><a class="button small" href="{{.Href}}">{{.Action}}</a></div>
+{{- end}}
+{{- with .Limit}}
+<div class="callout danger">{{icon "alert"}}<span class="grow">{{.}}</span><a class="button small" href="/settings#spending">Change the limit</a></div>
+{{- end}}
 {{end}}
 
 {{define "agent-model"}}{{harness .Harness}}{{if eq .Harness "pi"}} · {{provider .PiProvider}}{{end}} · {{if .Model}}{{.Model}}{{else}}default model{{end}}{{with .Effort}} · {{.}}{{end}}{{end}}
@@ -22,13 +34,14 @@
 <nav class="crumbs" aria-label="Breadcrumb"><a href="/">Agents</a>{{icon "chevron"}}<span>{{$a.Name}}</span></nav>
 <div class="page-head">
   <div>
-    <h1>{{$a.Name}} <span data-agent-state>{{template "state" (stateLabel $a.State $a.Busy)}}</span></h1>
+    <h1>{{$a.Name}} <span data-agent-state title="{{stateDetail $a.State $a.Busy}}">{{template "state" (stateLabel $a.State $a.Busy)}}</span></h1>
     <p class="lede">{{template "agent-model" $a.Agent}}</p>
   </div>
   <div class="actions">
-    <div class="btn-group">
-      <form method="post" action="/agents/{{$a.ID}}/wake"><button title="Boot or restore the sandbox now">{{icon "wake"}}Wake</button></form>
-      <form method="post" action="/agents/{{$a.ID}}/sleep"><button title="Checkpoint or stop the sandbox now">{{icon "sleep"}}Sleep</button></form>
+    {{$is := stateLabel $a.State $a.Busy}}
+    <div class="btn-group" data-when="awake asleep"{{if $a.Busy}} hidden{{end}}>
+      <form method="post" action="/agents/{{$a.ID}}/wake" data-when="asleep"{{if ne $is "asleep"}} hidden{{end}}><button title="Start its sandbox now, ready for a message">{{icon "wake"}}Wake</button></form>
+      <form method="post" action="/agents/{{$a.ID}}/sleep" data-when="awake"{{if ne $is "awake"}} hidden{{end}}><button title="Free its memory now; the next message wakes it">{{icon "sleep"}}Sleep</button></form>
       <form method="post" action="/agents/{{$a.ID}}/restart" data-confirm="Restart" data-confirm-title="Restart {{$a.Name}}?">
         <template data-confirm-body>
           <p>The sandbox stops now and its checkpoint is discarded. It boots fresh, with the current guest tools, at the next message.</p>
@@ -41,7 +54,7 @@
         <button title="Stop the sandbox and discard its checkpoint, so it boots fresh">{{icon "restart"}}Restart…</button>
       </form>
     </div>
-    <form method="post" action="/agents/{{$a.ID}}/stop" data-busy-only{{if not $a.Busy}} hidden{{end}}><button class="danger" title="Stop every turn in progress">{{icon "stop"}}Stop turn</button></form>
+    <form method="post" action="/agents/{{$a.ID}}/stop" data-when="working"{{if not $a.Busy}} hidden{{end}}><button class="danger" title="Stop every turn in progress">{{icon "stop"}}Stop turn</button></form>
   </div>
 </div>
 <nav class="tabs" aria-label="Agent">
@@ -51,21 +64,23 @@
   <a href="/agents/{{$a.ID}}/terminal"{{if eq .Tab "terminal"}} aria-current="page"{{end}}>Terminal</a>
   <a href="/agents/{{$a.ID}}/browser"{{if eq .Tab "browser"}} aria-current="page"{{end}}>Browser</a>
 </nav>
+{{if ne .Tab "overview"}}<span hidden data-mount="status" data-src="/agents/{{$a.ID}}/events"></span>{{end}}
+{{template "problems" .}}
 {{end}}
 
 {{define "link-code"}}
 <div class="codebox"><code>/link {{.LinkCode}}</code><button type="button" class="ghost icon-only small" data-copy="/link {{.LinkCode}}" title="Copy" aria-label="Copy the link command">{{icon "copy"}}</button></div>
 <ul class="how">
-  {{range .Accounts}}
-  {{if .AgentAPI}}
-  {{else if .Personal}}
+  {{range .LinkVia}}
+  {{if .Personal}}
   <li>On your own number <strong>+{{.Phone}}</strong>, send it in <em>Message yourself</em> or in any chat you want the agent in.</li>
   {{else}}
   <li>From your own WhatsApp, send it to <strong class="copy">+{{.Phone}}</strong>, or in a group that includes that number.</li>
   {{end}}
   {{end}}
 </ul>
-<p class="hint">Valid for {{until .LinkExpires}}, once. The chat you send it in becomes this agent's.</p>
+<p class="hint">Works once, in the next {{until .LinkExpires}}. The chat you send it in becomes this agent's.</p>
+{{if not .Agent.Routes}}<p class="waiting" hx-get="/agents/{{.Agent.ID}}/linked" hx-trigger="every 4s" hx-swap="none">Waiting for the code to arrive…</p>{{end}}
 {{end}}
 
 {{define "risk"}}
@@ -87,12 +102,12 @@
 <fieldset class="field">
   <legend>Harness</legend>
   {{template "seg" .Harness}}
-  <p class="hint claude-only">Anthropic's Claude Code, on your Claude subscription
+  <p class="hint claude-only{{if not .ClaudeReady}} warn{{end}}">Anthropic's Claude Code, on your Claude subscription
     {{- if .ClaudeReady}}, with the token saved in <a href="/settings#claude">Settings</a>.
     {{- else}}. No Claude token yet: add one in <a href="/settings#claude">Settings</a>, or this agent cannot answer.{{end -}}
   </p>
   <p class="hint pi-only">The pi coding agent, on a ChatGPT subscription, an OpenCode Go subscription, a DeepSeek, OpenRouter or Coral Bricks key, or <a href="/settings#providers">a provider of your own</a>.</p>
-  <p class="hint agy-only">Google's Antigravity CLI, on the Google account signed in
+  <p class="hint agy-only{{if not .AgyReady}} warn{{end}}">Google's Antigravity CLI, on the Google account signed in
     {{- if .AgyReady}} in <a href="/settings#antigravity">Settings</a>.
     {{- else}}. No Google account signed in yet: sign in in <a href="/settings#antigravity">Settings</a>, or this agent cannot answer.{{end -}}
   </p>
@@ -101,7 +116,7 @@
   <legend>Provider</legend>
   {{template "seg" .Provider}}
   {{range .Keys}}
-  <p class="hint" data-provider-hint="{{.Provider}}"{{if .Hidden}} hidden{{end}}>
+  <p class="hint{{if not .Ready}} warn{{end}}" data-provider-hint="{{.Provider}}"{{if .Hidden}} hidden{{end}}>
     {{- if and .Ready .Login}}Uses your {{.Name}} subscription, connected in <a href="/settings#{{.Provider}}">Settings</a>.
     {{- else if .Ready}}Uses your {{.Name}} key from <a href="/settings#{{.Provider}}">Settings</a>.
     {{- else if .Login}}{{.Name}} is not connected yet: connect it in <a href="/settings#{{.Provider}}">Settings</a>, or this agent cannot answer.
@@ -145,4 +160,13 @@
     <div class="form-actions"><button class="small">Save</button></div>
   </form>
 </details>
+{{end}}
+
+{{define "password-form"}}
+  <form method="post" action="/account/password" class="narrow-form">
+    <label class="field"><span class="label">Current password</span><input type="password" name="current" autocomplete="current-password" required></label>
+    <label class="field"><span class="label">New password</span><input type="password" name="new" autocomplete="new-password" minlength="10" required></label>
+    <label class="field"><span class="label">Repeat it</span><input type="password" name="confirm" autocomplete="new-password" minlength="10" required></label>
+    <div class="form-actions"><button>{{icon "lock"}}Change password</button></div>
+  </form>
 {{end}}

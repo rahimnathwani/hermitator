@@ -427,9 +427,9 @@ func describeState(state string, busy bool) string {
 	case state == sandbox.Running:
 		return "awake, idle"
 	case state == sandbox.Checkpointed:
-		return "checkpointed (0 MB RAM)"
+		return "asleep, background processes saved (0 MB RAM)"
 	default:
-		return "stopped (0 MB RAM)"
+		return "asleep (0 MB RAM)"
 	}
 }
 

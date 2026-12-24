@@ -6,14 +6,19 @@
     <p class="lede">Credentials are encrypted at rest, and handed to your agents' sandboxes only for the turns that need them.</p>
   </div>
 </div>
+<nav class="jump" aria-label="On this page">
+  <a href="#models">Models</a><a href="#github">GitHub and secrets</a><a href="#spending">Time zone and spending</a><a href="#numbers">Your numbers</a><a href="#password">Password</a>
+</nav>
 
-<section class="card">
-  <div class="card-head"><div><h2>Model credentials</h2><p>What your agents think with. Each harness uses its own.</p></div></div>
+<section class="card" id="models">
+  <div class="card-head"><div><h2>Model credentials</h2><p>What your agents think with. You need one of these, for the kind of agent you use.</p></div></div>
 
   <div class="setting" id="claude">
     <div class="about">
-      <h3>Claude Code {{if $d.Claude.IsZero}}<span class="badge">Not set</span>{{else}}<span class="badge ok">Saved {{ago $d.Claude}}</span>{{end}}</h3>
-      <p>Uses your Claude subscription. Sign in here, which runs <code>claude setup-token</code> in one of your sandboxes, or run <code class="copy">claude setup-token</code> on a computer and paste the token it prints. Tokens last a year; you are told on WhatsApp a month before.</p>
+      <h3>Claude Code {{if $d.Claude.IsZero}}{{if index $d.Uses "claude"}}<span class="badge danger">Needed</span>{{else}}<span class="badge">Not set</span>{{end}}{{else if $d.ClaudeEnds.Past}}<span class="badge danger">Probably expired</span>{{else if $d.ClaudeEnds.Soon}}<span class="badge warn">Expires in {{$d.ClaudeEnds.Left}}</span>{{else}}<span class="badge ok">Saved {{ago $d.Claude}}</span>{{end}}</h3>
+      <p>Uses your Claude subscription. Sign in here, which runs <code>claude setup-token</code> in one of your sandboxes, or run <code class="copy">claude setup-token</code> on a computer and paste the token it prints.</p>
+      <p>{{with $d.ClaudeEnds}}{{if .Past}}Tokens last a year, so this one probably stopped working around {{.On}}. Sign in again to replace it.{{else}}Tokens last a year: this one stops working around {{.On}}, and you are told on WhatsApp a month before.{{end}}{{else}}Tokens last a year; you are told on WhatsApp a month before.{{end}}</p>
+      {{template "used-by" (index $d.Uses "claude")}}
     </div>
     <div class="control">
       {{if $d.HasAgents}}
@@ -29,11 +34,13 @@
         </div>
         <p data-message role="status" class="hint"></p>
       </div>
+      {{else}}
+      <p class="muted small">To sign in here, <a href="/agents/new">create an agent</a> first: the sign-in runs inside its sandbox. Or paste a token now:</p>
       {{end}}
       <div class="form-row">
       <form method="post" action="/settings/secret" class="inline-form">
         <input type="hidden" name="field" value="claude">
-        <input type="password" name="value" placeholder="sk-ant-oat01-…" autocomplete="off" aria-label="Claude token"{{if $d.Claude.IsZero}} required{{end}}>
+        <input type="password" name="value" placeholder="sk-ant-oat01-…" autocomplete="off" aria-label="Claude token" required>
         <button>{{if $d.Claude.IsZero}}Save{{else}}Replace{{end}}</button>
       </form>
       {{if not $d.Claude.IsZero}}
@@ -51,8 +58,9 @@
 
   <div class="setting" id="antigravity">
     <div class="about">
-      <h3>Antigravity {{if $d.Agy.IsZero}}<span class="badge">Not signed in</span>{{else}}<span class="badge ok">Signed in {{ago $d.Agy}}</span>{{end}}</h3>
+      <h3>Antigravity {{if $d.Agy.IsZero}}{{if index $d.Uses "agy"}}<span class="badge danger">Needed</span>{{else}}<span class="badge">Not signed in</span>{{end}}{{else}}<span class="badge ok">Signed in {{ago $d.Agy}}</span>{{end}}</h3>
       <p>Antigravity agents use a Google account, with its Google AI plan. Signing in runs <code>agy acp --login</code> in one of your sandboxes. Google asks to let Antigravity use your Google Cloud projects too, and your agents hold the token during their turns, so an account without important Cloud projects is safest.</p>
+      {{template "used-by" (index $d.Uses "agy")}}
     </div>
     <div class="control">
       {{if $d.HasAgents}}
@@ -69,7 +77,7 @@
         <p data-message role="status" class="hint"></p>
       </div>
       {{else}}
-      <p class="hint">The sign-in runs inside one of your agents' sandboxes. Create an agent first.</p>
+      <p class="muted small"><a href="/agents/new">Create an agent</a> first: the sign-in runs inside its sandbox.</p>
       {{end}}
       {{if not $d.Agy.IsZero}}
       <div class="form-row">
@@ -87,8 +95,9 @@
 
   <div class="setting" id="openai-codex">
     <div class="about">
-      <h3>ChatGPT {{if $d.Codex}}<span class="badge ok">Connected {{ago $d.CodexSince}}</span>{{else}}<span class="badge">Not connected</span>{{end}}</h3>
+      <h3>ChatGPT {{if $d.Codex}}<span class="badge ok">Connected {{ago $d.CodexSince}}</span>{{else if index $d.Uses "openai-codex"}}<span class="badge danger">Needed</span>{{else}}<span class="badge">Not connected</span>{{end}}</h3>
       <p>pi agents can use a ChatGPT Plus or Pro subscription, through OpenAI's Codex login.</p>
+      {{template "used-by" (index $d.Uses "openai-codex")}}
     </div>
     <div class="control">
       {{if $d.Codex}}
@@ -109,114 +118,13 @@
         <p data-message role="status" class="hint"></p>
       </div>
       {{else}}
-      <p class="muted small">Create an agent first: the login runs inside its sandbox.</p>
+      <p class="muted small"><a href="/agents/new">Create an agent</a> first: the login runs inside its sandbox.</p>
       {{end}}
       {{template "extra-models" (index $d.Extras "openai-codex")}}
     </div>
   </div>
 
-  <div class="setting" id="deepseek">
-    <div class="about">
-      <h3>DeepSeek {{if $d.DeepSeek.IsZero}}<span class="badge">Not set</span>{{else}}<span class="badge ok">Saved {{ago $d.DeepSeek}}</span>{{end}}</h3>
-      <p>An API key from platform.deepseek.com, for pi agents.</p>
-    </div>
-    <div class="control">
-      <div class="form-row">
-      <form method="post" action="/settings/secret" class="inline-form">
-        <input type="hidden" name="field" value="deepseek">
-        <input type="password" name="value" placeholder="sk-…" autocomplete="off" aria-label="DeepSeek API key">
-        <button>{{if $d.DeepSeek.IsZero}}Save{{else}}Replace{{end}}</button>
-      </form>
-      {{if not $d.DeepSeek.IsZero}}
-      <form method="post" action="/settings/secret" data-confirm="Remove key" data-confirm-title="Remove your DeepSeek key?">
-        <input type="hidden" name="field" value="deepseek"><input type="hidden" name="remove" value="1">
-        <template data-confirm-body>
-          <p>{{with (index $d.Uses "deepseek")}}{{join . ", "}} cannot answer{{else}}No agent uses it right now, but pi agents on DeepSeek cannot run{{end}} until you save a key again.</p>
-        </template>
-        <button class="danger icon-only" title="Remove key" aria-label="Remove key">{{icon "trash"}}</button>
-      </form>
-      {{end}}
-      </div>
-      {{template "extra-models" (index $d.Extras "deepseek")}}
-    </div>
-  </div>
-
-  <div class="setting" id="openrouter">
-    <div class="about">
-      <h3>OpenRouter {{if $d.OpenRouter.IsZero}}<span class="badge">Not set</span>{{else}}<span class="badge ok">Saved {{ago $d.OpenRouter}}</span>{{end}}</h3>
-      <p>An API key from openrouter.ai, for pi agents. One key reaches many vendors' models.</p>
-    </div>
-    <div class="control">
-      <div class="form-row">
-      <form method="post" action="/settings/secret" class="inline-form">
-        <input type="hidden" name="field" value="openrouter">
-        <input type="password" name="value" placeholder="sk-or-…" autocomplete="off" aria-label="OpenRouter API key">
-        <button>{{if $d.OpenRouter.IsZero}}Save{{else}}Replace{{end}}</button>
-      </form>
-      {{if not $d.OpenRouter.IsZero}}
-      <form method="post" action="/settings/secret" data-confirm="Remove key" data-confirm-title="Remove your OpenRouter key?">
-        <input type="hidden" name="field" value="openrouter"><input type="hidden" name="remove" value="1">
-        <template data-confirm-body>
-          <p>{{with (index $d.Uses "openrouter")}}{{join . ", "}} cannot answer{{else}}No agent uses it right now, but pi agents on OpenRouter cannot run{{end}} until you save a key again.</p>
-        </template>
-        <button class="danger icon-only" title="Remove key" aria-label="Remove key">{{icon "trash"}}</button>
-      </form>
-      {{end}}
-      </div>
-      {{template "extra-models" (index $d.Extras "openrouter")}}
-    </div>
-  </div>
-
-  <div class="setting" id="opencode-go">
-    <div class="about">
-      <h3>OpenCode Go {{if $d.OpenCodeGo.IsZero}}<span class="badge">Not set</span>{{else}}<span class="badge ok">Saved {{ago $d.OpenCodeGo}}</span>{{end}}</h3>
-      <p>An API key from your opencode.ai account, for pi agents on its OpenCode Go subscription: open models such as Kimi, GLM, Qwen and DeepSeek for a flat monthly fee.</p>
-    </div>
-    <div class="control">
-      <div class="form-row">
-      <form method="post" action="/settings/secret" class="inline-form">
-        <input type="hidden" name="field" value="opencode-go">
-        <input type="password" name="value" placeholder="sk-…" autocomplete="off" aria-label="OpenCode Go API key">
-        <button>{{if $d.OpenCodeGo.IsZero}}Save{{else}}Replace{{end}}</button>
-      </form>
-      {{if not $d.OpenCodeGo.IsZero}}
-      <form method="post" action="/settings/secret" data-confirm="Remove key" data-confirm-title="Remove your OpenCode Go key?">
-        <input type="hidden" name="field" value="opencode-go"><input type="hidden" name="remove" value="1">
-        <template data-confirm-body>
-          <p>{{with (index $d.Uses "opencode-go")}}{{join . ", "}} cannot answer{{else}}No agent uses it right now, but pi agents on OpenCode Go cannot run{{end}} until you save a key again.</p>
-        </template>
-        <button class="danger icon-only" title="Remove key" aria-label="Remove key">{{icon "trash"}}</button>
-      </form>
-      {{end}}
-      </div>
-      {{template "extra-models" (index $d.Extras "opencode-go")}}
-    </div>
-  </div>
-
-  <div class="setting" id="coralbricks">
-    <div class="about">
-      <h3>Coral Bricks {{if $d.CoralBricks.IsZero}}<span class="badge">Not set</span>{{else}}<span class="badge ok">Saved {{ago $d.CoralBricks}}</span>{{end}}</h3>
-      <p>An API key from coralbricks.ai, for pi agents: DeepSeek, Qwen and Amazon Ergo models with a million-token context, priced per token. Its own list says which models take images.</p>
-    </div>
-    <div class="control">
-      <div class="form-row">
-      <form method="post" action="/settings/secret" class="inline-form">
-        <input type="hidden" name="field" value="coralbricks">
-        <input type="password" name="value" placeholder="cb_…" autocomplete="off" aria-label="Coral Bricks API key">
-        <button>{{if $d.CoralBricks.IsZero}}Save{{else}}Replace{{end}}</button>
-      </form>
-      {{if not $d.CoralBricks.IsZero}}
-      <form method="post" action="/settings/secret" data-confirm="Remove key" data-confirm-title="Remove your Coral Bricks key?">
-        <input type="hidden" name="field" value="coralbricks"><input type="hidden" name="remove" value="1">
-        <template data-confirm-body>
-          <p>{{with (index $d.Uses "coralbricks")}}{{join . ", "}} cannot answer{{else}}No agent uses it right now, but pi agents on Coral Bricks cannot run{{end}} until you save a key again.</p>
-        </template>
-        <button class="danger icon-only" title="Remove key" aria-label="Remove key">{{icon "trash"}}</button>
-      </form>
-      {{end}}
-      </div>
-    </div>
-  </div>
+  {{range $d.Keys}}{{template "key-setting" .}}{{end}}
 
   <div class="setting" id="providers">
     <div class="about">
@@ -228,7 +136,7 @@
       {{with $d.Providers}}
       <ul class="numbers">
         {{range .}}
-        <li id="{{.ID}}"><span><span class="mono">{{.Name}}</span> <span class="muted small">{{.APIName}} at {{.BaseURL}} · {{join .ModelLines ", "}}{{if .KeySaved.IsZero}} · no key{{else}} · key saved {{ago .KeySaved}}{{end}}</span></span>
+        <li id="{{.ID}}"><span><span class="mono">{{.Name}}</span> <span class="muted small">{{.APIName}} at {{.BaseURL}} · {{join .ModelLines ", "}}{{if .KeySaved.IsZero}} · no key{{else}} · key saved {{ago .KeySaved}}{{end}}{{with index $d.Uses .ID}} · used by {{join . ", "}}{{end}}</span></span>
           <span class="form-row">
           <a class="button small" href="/settings?provider={{.Name}}#providers">Edit</a>
           <form method="post" action="/settings/providers/delete" data-confirm="Remove provider" data-confirm-title="Remove {{.Name}}?">
@@ -245,6 +153,8 @@
       </ul>
       {{end}}
       {{$e := $d.Edit}}
+      <details class="add-form"{{if $e.Name}} open{{end}}>
+      <summary>{{if $e.Name}}Edit {{$e.Name}}{{else}}Add a provider{{end}}</summary>
       <form method="post" action="/settings/providers" class="narrow-form">
         <label class="field"><span class="label">Name</span>
           <input name="name" value="{{$e.Name}}" placeholder="explabs" required pattern="[a-z][a-z0-9\-]{0,29}" autocomplete="off" spellcheck="false" class="mono"{{if $e.Name}} readonly{{end}}>
@@ -269,6 +179,7 @@
           <p class="hint">Leave it empty if you do not know; pi assumes 128,000.</p></label>
         <div class="form-actions"><button>{{if $e.Name}}Save {{$e.Name}}{{else}}{{icon "plus"}}Add provider{{end}}</button></div>
       </form>
+      </details>
     </div>
   </div>
 </section>
@@ -276,7 +187,7 @@
 <section class="card">
   <div class="card-head"><div><h2>GitHub and your secrets</h2><p>What your agents can use besides a model. They get these as environment variables during their turns, and hermitator removes the values from anything they send you.</p></div></div>
 
-  <div class="setting">
+  <div class="setting" id="github">
     <div class="about">
       <h3>GitHub {{if $d.GitHub.IsZero}}<span class="badge">Not connected</span>{{else}}<span class="badge ok">@{{$d.GitHubLogin}}</span>{{end}}</h3>
       <p>Lets agents clone, push and open pull requests as you, with <code>git</code> and <code>gh</code>. Run <code class="copy">gh auth token</code> on your own computer, or make a fine-grained token for just the repositories they need.</p>
@@ -345,28 +256,29 @@
       </ul>
       {{end}}
       <form method="post" action="/settings/env" class="inline-form">
-        <input name="name" placeholder="STRIPE_KEY" aria-label="Secret name" autocomplete="off" spellcheck="false" class="mono" style="max-width:180px">
+        <input name="name" placeholder="STRIPE_KEY" aria-label="Secret name" autocomplete="off" spellcheck="false" class="mono" style="max-width:180px" required>
         <input type="password" name="value" placeholder="Value" aria-label="Secret value" autocomplete="off" required>
         <input name="hosts" placeholder="Only to: api.stripe.com" aria-label="Hosts it may go to" autocomplete="off" spellcheck="false">
         <button>{{icon "plus"}}Add</button>
       </form>
+      <p class="hint">The name is the environment variable agents see. The last box is optional: hosts the secret may be sent to, separated by spaces.</p>
     </div>
   </div>
 </section>
 
-<section class="card">
+<section class="card" id="spending">
   <div class="card-head"><div><h2>Time zone and spending</h2><p>Scheduled tasks run in your time zone, and agents' clocks show it.</p></div></div>
   <form method="post" action="/settings/limits" class="narrow-form" data-track>
     <label class="field"><span class="label">Time zone</span><input name="timezone" value="{{$d.Timezone}}" placeholder="UTC" autocomplete="off" spellcheck="false" data-tz-input>
       <p class="hint">An IANA name such as Europe/London; it is {{$d.Now}} there. <button type="button" class="link" data-browser-tz hidden></button></p></label>
-    <label class="field"><span class="label">Daily limit</span><span class="inline">$ <input type="number" name="daily_cap" min="0" step="0.01" value="{{if $d.DailyCap}}{{printf "%.2f" $d.DailyCap}}{{end}}" placeholder="none"> spent today: {{printf "$%.2f" $d.SpentDay}}</span></label>
-    <label class="field"><span class="label">Monthly limit</span><span class="inline">$ <input type="number" name="monthly_cap" min="0" step="0.01" value="{{if $d.MonthlyCap}}{{printf "%.2f" $d.MonthlyCap}}{{end}}" placeholder="none"> spent this month: {{printf "$%.2f" $d.SpentMonth}}</span></label>
+    <label class="field"><span class="label">Daily limit</span><span class="inline">$ <input type="number" name="daily_cap" min="0" step="0.01" value="{{if $d.DailyCap}}{{printf "%.2f" $d.DailyCap}}{{end}}" placeholder="none"> spent today: {{printf "$%.2f" $d.SpentDay}}</span>{{if and $d.DailyCap (ge $d.SpentDay $d.DailyCap)}}<p class="hint warn">Reached: no new turn starts until tomorrow, unless you raise it.</p>{{end}}</label>
+    <label class="field"><span class="label">Monthly limit</span><span class="inline">$ <input type="number" name="monthly_cap" min="0" step="0.01" value="{{if $d.MonthlyCap}}{{printf "%.2f" $d.MonthlyCap}}{{end}}" placeholder="none"> spent this month: {{printf "$%.2f" $d.SpentMonth}}</span>{{if and $d.MonthlyCap (ge $d.SpentMonth $d.MonthlyCap)}}<p class="hint warn">Reached: no new turn starts until next month, unless you raise it.</p>{{end}}</label>
     <p class="hint">In the API-equivalent dollars each turn is costed in. A subscription doesn't bill you this, but it measures your use; with API keys it is what you pay. Past a limit, no new turn starts, scheduled ones included, and you are warned at 80%.</p>
     <div class="form-actions"><button data-save>Save</button><span class="unsaved">Unsaved</span></div>
   </form>
 </section>
 
-<section class="card">
+<section class="card" id="numbers">
   <div class="card-head"><div><h2>Your WhatsApp numbers</h2><p>Messages from these numbers count as you: they can run commands like <code>/status</code> and reach your fallback agents. A number is added when you send a <code>/link</code> code from it.</p></div></div>
   {{with $d.Numbers}}
   <ul class="numbers">
@@ -390,13 +302,39 @@
   </form>
 </section>
 
-<section class="card">
+<section class="card" id="password">
   <div class="card-head"><div><h2>Password</h2><p>At least 10 characters. Changing it logs out your other sessions.</p></div></div>
-  <form method="post" action="/account/password" class="narrow-form">
-    <label class="field"><span class="label">Current password</span><input type="password" name="current" autocomplete="current-password" required></label>
-    <label class="field"><span class="label">New password</span><input type="password" name="new" autocomplete="new-password" minlength="10" required></label>
-    <label class="field"><span class="label">Repeat it</span><input type="password" name="confirm" autocomplete="new-password" minlength="10" required></label>
-    <div class="form-actions"><button>{{icon "lock"}}Change password</button></div>
-  </form>
+  {{template "password-form"}}
 </section>
 {{end}}
+
+{{define "key-setting"}}
+  <div class="setting" id="{{.ID}}">
+    <div class="about">
+      <h3>{{.Name}} {{if not .Saved.IsZero}}<span class="badge ok">Saved {{ago .Saved}}</span>{{else if .Uses}}<span class="badge danger">Needed</span>{{else}}<span class="badge">Not set</span>{{end}}</h3>
+      <p>{{.About}}</p>
+      {{template "used-by" .Uses}}
+    </div>
+    <div class="control">
+      <div class="form-row">
+      <form method="post" action="/settings/secret" class="inline-form">
+        <input type="hidden" name="field" value="{{.ID}}">
+        <input type="password" name="value" placeholder="{{.Placeholder}}" autocomplete="off" aria-label="{{.Name}} API key" required>
+        <button>{{if .Saved.IsZero}}Save{{else}}Replace{{end}}</button>
+      </form>
+      {{if not .Saved.IsZero}}
+      <form method="post" action="/settings/secret" data-confirm="Remove key" data-confirm-title="Remove your {{.Name}} key?">
+        <input type="hidden" name="field" value="{{.ID}}"><input type="hidden" name="remove" value="1">
+        <template data-confirm-body>
+          <p>{{with .Uses}}{{join . ", "}} cannot answer{{else}}No agent uses it right now, but pi agents on {{.Name}} cannot run{{end}} until you save a key again.</p>
+        </template>
+        <button class="danger icon-only" title="Remove key" aria-label="Remove key">{{icon "trash"}}</button>
+      </form>
+      {{end}}
+      </div>
+      {{with .Extras}}{{template "extra-models" .}}{{end}}
+    </div>
+  </div>
+{{end}}
+
+{{define "used-by"}}{{with .}}<p class="used-by">Used by {{join . ", "}}</p>{{end}}{{end}}

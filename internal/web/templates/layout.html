@@ -27,7 +27,7 @@
       <a href="/admin/audit"{{if eq $.Nav "audit"}} aria-current="page"{{end}}>{{icon "audit"}}Audit log</a>
     {{- else}}
       <a href="/"{{if eq $.Nav "agents"}} aria-current="page"{{end}}>{{icon "agents"}}Agents</a>
-      <a href="/accounts"{{if eq $.Nav "accounts"}} aria-current="page"{{end}}>{{icon "chat"}}WhatsApp</a>
+      <a href="/accounts"{{if eq $.Nav "accounts"}} aria-current="page"{{end}}>{{icon "chat"}}WhatsApp{{if index $.Attention "accounts"}}<span class="dot" title="A number needs attention"><span class="sr-only">needs attention</span></span>{{end}}</a>
       <a href="/settings"{{if eq $.Nav "settings"}} aria-current="page"{{end}}>{{icon "settings"}}Settings</a>
     {{- end}}
     </nav>
@@ -60,9 +60,8 @@
 {{- else}}
 {{template "content" .}}
 {{- end}}
-{{- with .Flash}}
-<div class="toast" role="status" data-toast>{{icon "check"}}<span>{{.}}</span><button type="button" aria-label="Dismiss" data-dismiss>{{icon "x"}}</button></div>
-{{- end}}
+{{- with .Flash}}{{template "toast" .}}{{end}}
+<template data-toast-error>{{template "toast" (failed "")}}</template>
 </body>
 </html>
 {{end}}

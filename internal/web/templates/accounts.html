@@ -3,9 +3,9 @@
 <div class="page-head">
   <div>
     <h1>WhatsApp</h1>
-    <p class="lede">How your agents reach WhatsApp. Connect an agent you create in WhatsApp itself, which needs no second number; or link a number that belongs to your agents, or your own number, the way WhatsApp Web is linked, which also works in groups and with other people. hermitator only acts in chats linked to an agent, and ignores everyone else.</p>
+    <p class="lede">How you and your agents talk. hermitator only acts in chats linked to an agent, and ignores everyone else.</p>
   </div>
-  <div class="actions"><a class="button" href="#connect-agent">{{icon "plus"}}Connect a WhatsApp agent</a><form method="post" action="/accounts/pair"><button class="primary">{{icon "plus"}}Link a number</button></form></div>
+  {{if $d.Accounts}}<div class="actions"><a class="button" href="#connect-agent">{{icon "plus"}}Connect a WhatsApp agent</a><form method="post" action="/accounts/pair"><button class="primary">{{icon "plus"}}Link a number</button></form></div>{{end}}
 </div>
 
 {{range $d.Accounts}}
@@ -16,10 +16,12 @@
       <span class="tile">{{icon "chat"}}</span>
       <span><strong>{{.PushName}}</strong><span class="sub">WhatsApp agent · only you can message it</span></span>
     </div>
-    {{if .Online}}<span class="state state-awake">Connected</span>{{else if eq .Status "logged_out"}}<span class="state state-error">Key rejected</span>{{else}}<span class="state state-stopped">{{.Status}}</span>{{end}}
+    {{if .Online}}<span class="state state-awake">Connected</span>{{else if eq .Status "logged_out"}}<span class="state state-error">Key rejected</span>{{else}}<span class="state state-working">Reconnecting</span>{{end}}
   </div>
   {{if eq .Status "logged_out"}}
   <div class="callout danger">{{icon "alert"}}<span>WhatsApp no longer accepts this agent's key: it was regenerated, the agent was removed, or WhatsApp was reinstalled. Paste a new key from the agent's chat info below.</span></div>
+  {{else if not .Online}}
+  <div class="callout warn">{{icon "alert"}}<span>hermitator cannot reach WhatsApp for this agent right now, and keeps trying. Messages you send it arrive once it is back.</span></div>
   {{end}}
   <div class="callout">{{icon "info"}}<span>Its chat goes through a Meta service and is not end-to-end encrypted. It can't join groups, and agents here can't edit messages, react or send polls: you see a typing indicator instead of progress notes, and polls arrive as numbered lists.</span></div>
   <div class="setting">
@@ -70,10 +72,12 @@
       <span class="tile">{{icon "phone"}}</span>
       <span><strong>+{{.Phone}}</strong><span class="sub">{{with .PushName}}{{.}} · {{end}}{{if .Personal}}Your own number{{else}}Your agents' number{{end}}</span></span>
     </div>
-    {{if .Online}}<span class="state state-awake">Connected</span>{{else if eq .Status "logged_out"}}<span class="state state-error">Logged out</span>{{else}}<span class="state state-stopped">{{.Status}}</span>{{end}}
+    {{if .Online}}<span class="state state-awake">Connected</span>{{else if eq .Status "logged_out"}}<span class="state state-error">Logged out</span>{{else}}<span class="state state-working">Reconnecting</span>{{end}}
   </div>
   {{if eq .Status "logged_out"}}
-  <div class="callout danger">{{icon "alert"}}<span>This device was removed from the phone. Remove it here and link the number again.</span></div>
+  <div class="callout danger">{{icon "alert"}}<span class="grow">hermitator was logged out of this number, usually from <em>Linked devices</em> on the phone, so its messages no longer arrive. Link the number again, send a new <code>/link</code> code in each chat, then remove this entry.</span><form method="post" action="/accounts/pair"><button class="small">Link it again</button></form></div>
+  {{else if not .Online}}
+  <div class="callout warn">{{icon "alert"}}<span>hermitator is not connected to WhatsApp for this number right now, and keeps trying. Messages arrive once it is back. If this lasts, check that the phone has been online in the last two weeks.</span></div>
   {{end}}
   {{if and (not .Personal) (not $d.Numbers)}}
   <div class="callout">{{icon "info"}}<span>Message this number from your own WhatsApp with an agent's <code>/link</code> code. hermitator learns your number from that, so it can tell you apart from strangers.</span></div>
@@ -91,7 +95,7 @@
     </div>
   </div>
   <div class="setting">
-    <div class="about"><h3>Fallback agent</h3><p>Answers your direct messages to this number without a <code>/link</code>. It only listens to <a href="/settings">your numbers</a>, never to strangers or groups.</p></div>
+    <div class="about"><h3>Fallback agent</h3><p>Answers your direct messages to this number without a <code>/link</code>. It only listens to <a href="/settings#numbers">your numbers</a>, never to strangers or groups.</p></div>
     <div class="control">
       {{$fb := .FallbackAgentID}}
       <form method="post" action="/accounts/{{.ID}}/fallback" class="inline-form" data-track>
@@ -128,9 +132,10 @@
 {{else}}
 <section class="card empty">
   <div class="tile">{{icon "chat"}}</div>
-  <h2>No numbers linked yet</h2>
-  <p>Link the WhatsApp number your agents will use. You scan a QR code with that phone, the way WhatsApp Web is linked.</p>
+  <h2>Not connected to WhatsApp yet</h2>
+  <p>Link a number by scanning a QR code with its phone, the way WhatsApp Web is linked. It can be a spare number for your agents, or your own. This works in groups and with other people too.</p>
   <form method="post" action="/accounts/pair"><button class="primary">{{icon "plus"}}Link a number</button></form>
+  <p class="or">No spare number? <a href="#connect-agent">Connect an agent you make in WhatsApp</a> instead.</p>
 </section>
 {{end}}
 
@@ -143,16 +148,16 @@
   </ol>
   <p class="hint">Only you can message an agent like this, in its own chat, and the chat is not end-to-end encrypted. To use your agents in groups or with other people, link a number instead.</p>
   {{if $d.Agents}}
-  <form method="post" action="/accounts/agent" class="stack">
+  <form method="post" action="/accounts/agent" class="section narrow-form">
     <label class="field"><span class="label">Name</span><input name="name" placeholder="As you named it in WhatsApp" autocomplete="off"></label>
     <label class="field"><span class="label">API key</span><input type="password" name="key" autocomplete="off" required></label>
     <fieldset class="field"><legend>Answered by</legend>
       <div class="seg">{{range $i, $a := $d.Agents}}<label><input type="radio" name="agent" value="{{$a.ID}}"{{if eq $i 0}} checked{{end}}><span>{{$a.Name}}</span></label>{{end}}</div>
     </fieldset>
-    <button class="primary">Connect</button>
+    <div class="form-actions"><button class="primary">Connect</button></div>
   </form>
   {{else}}
-  <p><a href="/agents/new">Create an agent</a> first, then connect it here.</p>
+  <div class="callout section">{{icon "info"}}<span class="grow">You need an agent to answer it. Create one first, then connect it here.</span><a class="button small" href="/agents/new">New agent</a></div>
   {{end}}
 </section>
 {{end}}

@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -25,6 +26,7 @@ import (
 	"github.com/rahimnathwani/hermitator/internal/auth"
 	"github.com/rahimnathwani/hermitator/internal/catalog"
 	"github.com/rahimnathwani/hermitator/internal/gateway"
+	"github.com/rahimnathwani/hermitator/internal/ids"
 	"github.com/rahimnathwani/hermitator/internal/login"
 	"github.com/rahimnathwani/hermitator/internal/orchestrator"
 	"github.com/rahimnathwani/hermitator/internal/sandbox"
@@ -71,6 +73,16 @@ func (noGateway) ConnectAgent(context.Context, string, string, string, string) (
 func (noGateway) ReplaceAgentKey(context.Context, string, string) error { return gateway.ErrNotPaired }
 
 const password = "a long enough password"
+
+// Hashing a password is slow on purpose, and slower still under the race
+// detector, so the users of every test share one hash.
+var passwordHash = sync.OnceValue(func() string {
+	hash, err := auth.HashPassword(password)
+	if err != nil {
+		panic(err)
+	}
+	return hash
+})
 
 type fixture struct {
 	srv    *httptest.Server
@@ -127,7 +139,7 @@ func setup(t *testing.T) *fixture {
 	}
 	f := &fixture{srv: httptest.NewServer(h), store: st, users: map[string]*store.User{}, images: images, server: s}
 	t.Cleanup(f.srv.Close)
-	hash, _ := auth.HashPassword(password)
+	hash := passwordHash()
 	for _, u := range []struct{ email, role string }{{"admin@example.com", store.RoleAdmin}, {"alice@example.com", store.RoleUser}, {"bob@example.com", store.RoleUser}} {
 		user := &store.User{Email: u.email, PasswordHash: hash, Role: u.role}
 		if err := st.CreateUser(ctx, user); err != nil {
@@ -150,11 +162,17 @@ func (f *fixture) client(t *testing.T) *client {
 	return &client{t: t, f: f, http: &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 }
 
+// login gives a user a session directly; TestLogin and the tests about
+// passwords go through the login page.
 func (f *fixture) login(t *testing.T, email string) *client {
+	t.Helper()
 	c := f.client(t)
-	if code, _ := c.post("/login", url.Values{"email": {email}, "password": {password}}); code != http.StatusSeeOther {
-		t.Fatalf("login %s: %d", email, code)
+	token := ids.Token()
+	if _, err := f.store.CreateSession(context.Background(), ids.Hash(token), f.users[email].ID, time.Hour); err != nil {
+		t.Fatal(err)
 	}
+	u, _ := url.Parse(f.srv.URL)
+	c.http.Jar.SetCookies(u, []*http.Cookie{{Name: sessionCookie, Value: token, Path: "/"}})
 	return c
 }
 
@@ -206,7 +224,9 @@ func TestLogin(t *testing.T) {
 	if code, _ := c.post("/login", url.Values{"email": {"nobody@example.com"}, "password": {password}}); code != http.StatusUnauthorized {
 		t.Fatalf("unknown user: %d", code)
 	}
-	c = f.login(t, "ALICE@example.com")
+	if code, _ := c.post("/login", url.Values{"email": {"ALICE@example.com"}, "password": {password}}); code != http.StatusSeeOther {
+		t.Fatalf("right password: %d", code)
+	}
 	if code, body := c.get("/"); code != http.StatusOK || !strings.Contains(body, "Get set up") {
 		t.Fatalf("dashboard: %d", code)
 	}
@@ -851,11 +871,11 @@ func TestRouteHistorySwitch(t *testing.T) {
 	acct := &store.Account{UserID: f.users["alice@example.com"].ID, JID: "1:7@s.whatsapp.net", Phone: "15550007777", Status: store.AccountConnected}
 	f.store.CreateAccount(ctx, acct)
 	f.store.PutRoute(ctx, &store.Route{AccountID: acct.ID, ChatJID: "team@g.us", ChatName: "Team", AgentID: id, OwnerTrigger: store.TriggerAll, OthersTrigger: store.TriggerNone})
-	form := url.Values{"account": {acct.ID}, "chat": {"team@g.us"}, "history": {"on"}}
-	if code, _ := bob.post("/agents/"+id+"/routes/history", form); code != http.StatusNotFound {
+	form := url.Values{"account": {acct.ID}, "chat": {"team@g.us"}, "owner": {"all"}, "others": {"none"}, "history": {"on"}}
+	if code, _ := bob.post("/agents/"+id+"/routes/triggers", form); code != http.StatusNotFound {
 		t.Fatalf("bob switched alice's history: %d", code)
 	}
-	alice.post("/agents/"+id+"/routes/history", form)
+	alice.post("/agents/"+id+"/routes/triggers", form)
 	if r, _ := f.store.Route(ctx, acct.ID, "team@g.us"); !r.History {
 		t.Fatal("history not on")
 	}
@@ -952,9 +972,16 @@ func TestPreviewLinks(t *testing.T) {
 func TestNewAgentRejectsABadRepository(t *testing.T) {
 	f := setup(t)
 	alice := f.login(t, "alice@example.com")
-	code, loc := alice.post("/agents", url.Values{"name": {"bot"}, "harness": {"claude"}, "repo": {"https://tok@github.com/a/b"}})
-	if code != http.StatusSeeOther || loc != "/agents/new" {
-		t.Fatalf("create with a token in the URL: %d %s", code, loc)
+	code, body := alice.post("/agents", url.Values{"name": {"my-bot"}, "harness": {"pi"}, "provider": {"deepseek"}, "repo": {"https://tok@github.com/a/b"}, "setup": {"off"}})
+	if code != http.StatusUnprocessableEntity || !strings.Contains(body, `role="alert"`) || !strings.Contains(body, "Repository: ") {
+		t.Fatalf("create with a token in the URL: %d", code)
+	}
+	// The form comes back as it was filled in.
+	for _, want := range []string{`name="name" value="my-bot"`, `name="harness" value="pi" checked`, `name="provider" value="deepseek" checked`,
+		`value="https://tok@github.com/a/b"`, `name="setup" value="off" checked`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the refused form lost %s", want)
+		}
 	}
 	if agents, _ := f.store.Agents(context.Background(), f.users["alice@example.com"].ID); len(agents) != 0 {
 		t.Fatal("an agent was created anyway")

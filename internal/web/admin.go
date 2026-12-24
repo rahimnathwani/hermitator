@@ -34,7 +34,7 @@ func (s *Server) usersPage(w http.ResponseWriter, r *http.Request, v *viewer) {
 func (s *Server) createUser(w http.ResponseWriter, r *http.Request, v *viewer) {
 	email := formValue(r, "email")
 	if addr, err := mail.ParseAddress(email); err != nil || addr.Address != email {
-		s.back(w, r, "/admin/users", "That is not an email address.")
+		s.refuse(w, r, "/admin/users", "That is not an email address.")
 		return
 	}
 	role := formValue(r, "role")
@@ -43,12 +43,12 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request, v *viewer) {
 	}
 	hash, err := auth.HashPassword(r.FormValue("password"))
 	if err != nil {
-		s.back(w, r, "/admin/users", err.Error())
+		s.refuse(w, r, "/admin/users", sentence(err))
 		return
 	}
 	u := &store.User{Email: email, PasswordHash: hash, Role: role}
 	if err := s.Store.CreateUser(r.Context(), u); err != nil {
-		s.back(w, r, "/admin/users", "Could not create the user: "+err.Error())
+		s.refuse(w, r, "/admin/users", "Could not create the user: "+err.Error())
 		return
 	}
 	s.audit(r, v, "user.create", u.Email+" role="+role)
@@ -58,11 +58,11 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request, v *viewer) {
 func (s *Server) suspendUser(w http.ResponseWriter, r *http.Request, v *viewer) {
 	u, err := s.userFor(r)
 	if err != nil {
-		http.NotFound(w, r)
+		s.fail(w, r, v, http.StatusNotFound, "No such user. They may have been deleted already.")
 		return
 	}
 	if u.ID == v.Actor.ID {
-		s.back(w, r, "/admin/users", "You cannot suspend yourself.")
+		s.refuse(w, r, "/admin/users", "You cannot suspend yourself.")
 		return
 	}
 	suspend := !u.Suspended
@@ -85,12 +85,12 @@ func (s *Server) suspendUser(w http.ResponseWriter, r *http.Request, v *viewer) 
 func (s *Server) setQuota(w http.ResponseWriter, r *http.Request, v *viewer) {
 	u, err := s.userFor(r)
 	if err != nil {
-		http.NotFound(w, r)
+		s.fail(w, r, v, http.StatusNotFound, "No such user. They may have been deleted already.")
 		return
 	}
 	n, err := strconv.Atoi(formValue(r, "max_agents"))
 	if err != nil || n < 0 || n > 1000 {
-		s.back(w, r, "/admin/users", "The agent limit must be a number from 0 to 1000.")
+		s.refuse(w, r, "/admin/users", "The agent limit must be a number from 0 to 1000.")
 		return
 	}
 	s.Store.SetMaxAgents(r.Context(), u.ID, n)
@@ -102,12 +102,12 @@ func (s *Server) setQuota(w http.ResponseWriter, r *http.Request, v *viewer) {
 func (s *Server) setHostOperator(w http.ResponseWriter, r *http.Request, v *viewer) {
 	u, err := s.userFor(r)
 	if err != nil || u.IsAdmin() {
-		http.NotFound(w, r)
+		s.fail(w, r, v, http.StatusNotFound, "No such user. They may have been deleted already.")
 		return
 	}
 	on := formValue(r, "on") == "1"
 	if err := s.Store.SetHostOperator(r.Context(), u.ID, on); err != nil {
-		s.back(w, r, "/admin/users", "Could not save: "+err.Error())
+		s.refuse(w, r, "/admin/users", "Could not save: "+err.Error())
 		return
 	}
 	if on {
@@ -122,12 +122,12 @@ func (s *Server) setHostOperator(w http.ResponseWriter, r *http.Request, v *view
 func (s *Server) resetPassword(w http.ResponseWriter, r *http.Request, v *viewer) {
 	u, err := s.userFor(r)
 	if err != nil {
-		http.NotFound(w, r)
+		s.fail(w, r, v, http.StatusNotFound, "No such user. They may have been deleted already.")
 		return
 	}
 	hash, err := auth.HashPassword(r.FormValue("password"))
 	if err != nil {
-		s.back(w, r, "/admin/users", err.Error())
+		s.refuse(w, r, "/admin/users", sentence(err))
 		return
 	}
 	s.Store.SetPassword(r.Context(), u.ID, hash)
@@ -138,22 +138,22 @@ func (s *Server) resetPassword(w http.ResponseWriter, r *http.Request, v *viewer
 func (s *Server) deleteUser(w http.ResponseWriter, r *http.Request, v *viewer) {
 	u, err := s.userFor(r)
 	if err != nil {
-		http.NotFound(w, r)
+		s.fail(w, r, v, http.StatusNotFound, "No such user. They may have been deleted already.")
 		return
 	}
 	if u.ID == v.Actor.ID {
-		s.back(w, r, "/admin/users", "You cannot delete yourself.")
+		s.refuse(w, r, "/admin/users", "You cannot delete yourself.")
 		return
 	}
 	if formValue(r, "confirm") != u.Email {
-		s.back(w, r, "/admin/users", "Type the user's email address to confirm.")
+		s.refuse(w, r, "/admin/users", "Type the user's email address to confirm.")
 		return
 	}
 	ctx := r.Context()
 	agents, _ := s.Store.Agents(ctx, u.ID)
 	for _, a := range agents {
 		if err := s.Agents.DeleteAgent(ctx, a.ID); err != nil {
-			s.back(w, r, "/admin/users", "Could not delete agent "+a.Name+": "+err.Error())
+			s.refuse(w, r, "/admin/users", "Could not delete agent "+a.Name+": "+err.Error())
 			return
 		}
 	}
@@ -162,7 +162,7 @@ func (s *Server) deleteUser(w http.ResponseWriter, r *http.Request, v *viewer) {
 		s.Gateway.Remove(ctx, a.ID)
 	}
 	if err := s.Store.DeleteUser(ctx, u.ID); err != nil {
-		s.back(w, r, "/admin/users", "Could not delete: "+err.Error())
+		s.refuse(w, r, "/admin/users", "Could not delete: "+err.Error())
 		return
 	}
 	s.audit(r, v, "user.delete", u.Email)
@@ -172,15 +172,15 @@ func (s *Server) deleteUser(w http.ResponseWriter, r *http.Request, v *viewer) {
 func (s *Server) impersonate(w http.ResponseWriter, r *http.Request, v *viewer) {
 	u, err := s.userFor(r)
 	if err != nil {
-		http.NotFound(w, r)
+		s.fail(w, r, v, http.StatusNotFound, "No such user. They may have been deleted already.")
 		return
 	}
 	if u.IsAdmin() || u.Suspended {
-		s.back(w, r, "/admin/users", "You can only act as an active, non-admin user.")
+		s.refuse(w, r, "/admin/users", "You can only act as an active, non-admin user.")
 		return
 	}
 	if err := s.Store.SetEffectiveUser(r.Context(), v.Session.TokenHash, u.ID); err != nil {
-		s.back(w, r, "/admin/users", err.Error())
+		s.refuse(w, r, "/admin/users", sentence(err))
 		return
 	}
 	s.Store.Audit(r.Context(), v.Actor.ID, u.ID, "impersonate.start", u.Email)

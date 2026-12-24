@@ -84,11 +84,11 @@ func (s *Server) browserSocket(w http.ResponseWriter, r *http.Request, v *viewer
 func (s *Server) forgetBrowser(w http.ResponseWriter, r *http.Request, v *viewer) {
 	a, err := s.agentFor(r, v)
 	if err != nil {
-		http.NotFound(w, r)
+		s.gone(w, r, v)
 		return
 	}
 	if err := s.Agents.ForgetBrowser(r.Context(), a.ID); err != nil {
-		s.back(w, r, "/agents/"+a.ID+"/settings", "Could not forget the browser: "+err.Error())
+		s.refuse(w, r, "/agents/"+a.ID+"/settings", "Could not forget the browser: "+err.Error())
 		return
 	}
 	s.audit(r, v, "agent.browser.forget", "agent="+a.ID)

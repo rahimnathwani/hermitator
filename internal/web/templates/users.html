@@ -13,13 +13,13 @@
     <tbody>
     {{range $d.Users}}
     <tr class="{{if .Suspended}}suspended{{end}}">
-      <td class="lead wide"><strong>{{.Email}}</strong>{{if .Suspended}} <span class="badge danger">Suspended</span>{{end}}</td>
+      <td class="lead wide"><strong class="email">{{.Email}}</strong>{{if eq .ID $me}} <span class="badge">You</span>{{end}}{{if .Suspended}} <span class="badge danger">Suspended</span>{{end}}</td>
       <td>{{if .IsAdmin}}<span class="badge info">Admin</span>{{else}}<span class="badge">User</span>{{if .HostOperator}} <span class="badge info" title="Can run /host from WhatsApp">Host</span>{{end}}{{end}}</td>
       <td class="num" data-label="agents">{{if .IsAdmin}}–{{else}}{{.Agents}}{{end}}</td>
       <td class="num" data-label="numbers">{{if .IsAdmin}}–{{else}}{{.Accounts}}{{end}}</td>
       <td>
         {{if not .IsAdmin}}
-        <form method="post" action="/admin/users/{{.ID}}/quota" class="inline-form" data-track>
+        <form method="post" action="/admin/users/{{.ID}}/quota" class="inline-form nowrap" data-track>
           <input type="number" name="max_agents" value="{{.MaxAgents}}" min="0" max="1000" class="tiny" aria-label="Agent limit"><button class="small" data-save>Set</button>
         </form>
         {{end}}
@@ -32,21 +32,22 @@
         {{if ne .ID $me}}
         <button class="small icon-only" popovertarget="menu-{{.ID}}" style="anchor-name: --menu-{{.ID}}" title="More" aria-label="More actions">{{icon "more"}}</button>
         <div class="popover" id="menu-{{.ID}}" popover style="position-anchor: --menu-{{.ID}}">
+          <p class="email muted small">{{.Email}}</p>
           {{if .Suspended}}
-          <form method="post" action="/admin/users/{{.ID}}/suspend"><button class="small">Reinstate {{.Email}}</button></form>
+          <form method="post" action="/admin/users/{{.ID}}/suspend"><button class="small">Reinstate</button></form>
           {{else}}
           <form method="post" action="/admin/users/{{.ID}}/suspend" data-confirm="Suspend" data-confirm-title="Suspend {{.Email}}?">
             <template data-confirm-body>
               <p>They are logged out at once and cannot log in. Their agents are put to sleep, and stop answering until you reinstate them.</p>
               <p>Nothing is deleted.</p>
             </template>
-            <button class="small">Suspend {{.Email}}…</button>
+            <button class="small">Suspend…</button>
           </form>
           {{end}}
           {{if not .IsAdmin}}
           <form method="post" action="/admin/users/{{.ID}}/host">
-            {{if .HostOperator}}<input type="hidden" name="on" value="0"><button class="small">Stop {{.Email}} running /host</button>
-            {{else}}<input type="hidden" name="on" value="1"><button class="small" title="Server status, logs and restart from WhatsApp, and notices about new agent images">Let {{.Email}} run /host</button>{{end}}
+            {{if .HostOperator}}<input type="hidden" name="on" value="0"><button class="small" aria-label="Stop {{.Email}} running /host">Stop them running /host</button>
+            {{else}}<input type="hidden" name="on" value="1"><button class="small" title="Server status, logs and restart from WhatsApp, and notices about new agent images">Let them run /host</button>{{end}}
           </form>
           {{end}}
           <form method="post" action="/admin/users/{{.ID}}/password" class="inline-form" data-confirm="Reset password" data-confirm-title="Reset {{.Email}}'s password?">
@@ -63,7 +64,7 @@
               </ul>
               <p><strong>This cannot be undone.</strong></p>
             </template>
-            <button class="small danger">{{icon "trash"}}Delete {{.Email}}…</button>
+            <button class="small danger">{{icon "trash"}}Delete…</button>
           </form>
         </div>
         {{end}}
@@ -86,5 +87,10 @@
     </div>
     <button class="primary">{{icon "plus"}}Create user</button>
   </form>
+</section>
+
+<section class="card section">
+  <div class="card-head"><div><h2>Your password</h2><p>At least 10 characters. Changing it logs out your other sessions.</p></div></div>
+  {{template "password-form"}}
 </section>
 {{end}}

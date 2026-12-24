@@ -7,6 +7,7 @@ const mounted = new Set();
 
 const mounts = {
   log: mountLog,
+  status: mountStatus,
   pair: mountPair,
   codex: mountCodex,
   claude: mountClaude,
@@ -227,20 +228,87 @@ document.addEventListener("click", (e) => {
   if (e.target.matches?.("dialog.modal[open]")) e.target.close();
 });
 
-// The flash message is a toast that leaves on its own, or when dismissed.
+// The flash message is a toast. One saying something worked leaves on its
+// own; one saying it did not stays until dismissed.
 function toast(root) {
   for (const t of root.querySelectorAll?.("[data-toast]") ?? []) {
-    if (t._timer) continue;
+    if (t._ready) continue;
+    t._ready = true;
     const leave = () => {
       t.classList.add("leaving");
       setTimeout(() => t.remove(), 300);
     };
-    t._timer = setTimeout(leave, 5000);
+    if (!t.classList.contains("toast-error")) setTimeout(leave, 5000);
     t.querySelector("[data-dismiss]")?.addEventListener("click", leave);
   }
 }
 document.addEventListener("DOMContentLoaded", () => toast(document));
 document.addEventListener("htmx:load", (e) => toast(e.detail.elt.ownerDocument ?? document));
+
+function toastError(text) {
+  const t = document.querySelector("template[data-toast-error]")?.content.firstElementChild?.cloneNode(true);
+  if (!t) return;
+  t.querySelector("span").textContent = text;
+  for (const old of document.querySelectorAll("body > [data-toast]")) old.remove();
+  document.body.append(t);
+  toast(document);
+}
+
+// htmx ignores a response that is an error, so a click that fails would
+// look like a click that did nothing. A whole page saying why is shown; a
+// line of text, or an answer to a form that stays put, becomes a toast.
+// Parts of a page that refresh themselves fail quietly and try again.
+document.addEventListener("htmx:beforeSwap", (e) => {
+  const { xhr, boosted, elt } = e.detail;
+  if (!boosted || xhr.status < 400) return;
+  const html = (xhr.getResponseHeader("Content-Type") || "").startsWith("text/html");
+  if (html && elt.getAttribute("hx-swap") !== "none") {
+    e.detail.shouldSwap = true;
+    e.detail.isError = false;
+    return;
+  }
+  const said = html
+    ? new DOMParser().parseFromString(xhr.responseText, "text/html").querySelector("[data-error]")?.textContent
+    : xhr.responseText.trim();
+  toastError(said && said.length < 400 ? said : "That did not work. Try again.");
+});
+for (const lost of ["htmx:sendError", "htmx:timeout"]) {
+  document.addEventListener(lost, (e) => {
+    if (e.detail.boosted) toastError("Could not reach hermitator. Check your connection and try again.");
+  });
+}
+
+// While a form is on its way its button spins and cannot be pressed again:
+// waking an agent can take seconds.
+document.addEventListener("submit", (e) => (e.target._button = e.submitter), true);
+document.addEventListener("htmx:beforeRequest", (e) => {
+  const form = e.detail.elt;
+  if (!(form instanceof HTMLFormElement)) return;
+  const b = form._button ?? form.querySelector("button:not([type=button], [type=reset])");
+  if (!b) return;
+  form._pending = b;
+  b.disabled = true;
+  b.classList.add("pending");
+});
+document.addEventListener("htmx:afterRequest", (e) => {
+  const form = e.detail.elt;
+  const b = form._pending;
+  if (!b) return;
+  form._pending = null;
+  b.disabled = false;
+  b.classList.remove("pending");
+  if (form.matches("[data-track]")) track(form);
+});
+
+// On a phone the tabs scroll sideways; bring the current one into view.
+function showTab(root) {
+  for (const a of root.querySelectorAll?.('.tabs [aria-current="page"]') ?? []) {
+    const bar = a.parentElement;
+    if (bar.scrollWidth > bar.clientWidth) bar.scrollLeft = a.offsetLeft - (bar.clientWidth - a.offsetWidth) / 2;
+  }
+}
+document.addEventListener("DOMContentLoaded", () => showTab(document));
+document.addEventListener("htmx:load", (e) => showTab(e.detail.elt));
 
 // The message box grows with what you type.
 document.addEventListener("input", (e) => {
@@ -267,20 +335,35 @@ function data(e) {
   }
 }
 
-const stateLabels = { running: "awake", checkpointed: "checkpointed", stopped: "stopped" };
-
-function setState(label) {
+// The server says what an agent is doing when the page connects, and after
+// every change; every place that shows it follows.
+function showStatus(st) {
   for (const el of document.querySelectorAll("[data-agent-state]")) {
-    el.replaceChildren(h("span", { class: `state state-${label}` }, label[0].toUpperCase() + label.slice(1)));
+    el.title = st.detail;
+    el.replaceChildren(h("span", { class: `state state-${st.label}` }, st.label[0].toUpperCase() + st.label.slice(1)));
   }
-  // Stop turn only makes sense while one is running.
-  for (const el of document.querySelectorAll("[data-busy-only]")) el.hidden = label !== "working";
+  for (const el of document.querySelectorAll("[data-agent-detail]")) el.textContent = st.detail;
+  // Wake, Sleep and Stop turn each show only when they would do something.
+  for (const el of document.querySelectorAll("[data-when]")) el.hidden = !el.dataset.when.split(" ").includes(st.label);
+}
+
+function mountStatus(el) {
+  const src = new EventSource(el.dataset.src);
+  src.addEventListener("status", (e) => {
+    const st = data(e);
+    if (st) showStatus(st);
+  });
+  return () => src.close();
 }
 
 function mountLog(el) {
   const src = new EventSource(el.dataset.src);
-  let state = "stopped";
-  let busy = false;
+  const note = el.parentElement.querySelector("[data-log-note]");
+  const form = el.parentElement.querySelector(".composer");
+  let status = { label: "asleep", busy: false, queued: 0 };
+  // Messages sent from the box that no turn has taken up yet.
+  let sent = 0;
+  let offline = false;
 
   const add = (kind, ...body) => {
     el.querySelector(".empty-log")?.remove();
@@ -290,23 +373,50 @@ function mountLog(el) {
     while (el.children.length > 300) el.firstElementChild.remove();
     if (atBottom) el.scrollTop = el.scrollHeight;
   };
-  const show = () => setState(busy ? "working" : stateLabels[state] || state);
+  const say = () => {
+    let text = "";
+    if (offline) text = "Lost the connection to hermitator. Reconnecting…";
+    else if (sent && status.queued) text = "Sent. It waits for the current turn to finish.";
+    else if (sent) text = status.label === "asleep" ? "Sent. Waking the agent…" : "Sent. Starting…";
+    note.textContent = text;
+    note.hidden = !text;
+  };
+  const refreshTurns = () => window.htmx?.trigger(document.body, "turns");
 
-  src.addEventListener("state", (e) => {
-    const ev = data(e);
-    if (!ev) return;
-    state = ev.state;
-    show();
+  src.addEventListener("status", (e) => {
+    const st = data(e);
+    if (!st) return;
+    // Back after a gap: whatever ended meanwhile is in the list of turns.
+    if (offline) refreshTurns();
+    offline = false;
+    status = st;
+    showStatus(st);
+    say();
   });
+  src.addEventListener("error", () => {
+    if (src.readyState === EventSource.CLOSED) {
+      offline = false;
+      note.textContent = "Live updates have stopped. Reload the page to see them again.";
+      note.hidden = false;
+      return;
+    }
+    offline = true;
+    say();
+  });
+  const begun = (ev) => {
+    sent = 0;
+    say();
+    add("turn", ev.input || "(attachment)");
+  };
   src.addEventListener("turn_start", (e) => {
     const ev = data(e);
-    busy = true;
-    show();
-    add("turn", ev.input || "(attachment)");
+    if (!ev) return;
+    begun(ev);
+    refreshTurns();
   });
   src.addEventListener("steer", (e) => {
     const ev = data(e);
-    if (ev) add("turn", ev.input || "(attachment)");
+    if (ev) begun(ev);
   });
   src.addEventListener("event", (e) => {
     const ev = data(e)?.event;
@@ -326,55 +436,96 @@ function mountLog(el) {
         break;
     }
   });
+  const ended = { error: "Failed", aborted: "Stopped", interrupted: "Interrupted" };
   src.addEventListener("turn_end", (e) => {
     const ev = data(e);
-    busy = false;
-    show();
-    add(`end end-${ev.status}`, ev.status === "ok" ? ev.output || "(no reply)" : `${ev.status}: ${ev.output || ""}`);
+    if (!ev) return;
+    sent = 0;
+    say();
+    const how = ended[ev.status];
+    add(`end end-${ev.status}`, how ? how + (ev.output && ev.status !== "aborted" ? `: ${ev.output}` : ".") : ev.output || "(no reply)");
+    refreshTurns();
   });
-  return () => src.close();
+  const onSent = (e) => {
+    if (e.detail.elt !== form || !e.detail.successful) return;
+    sent++;
+    say();
+  };
+  document.addEventListener("htmx:afterRequest", onSent);
+  return () => {
+    document.removeEventListener("htmx:afterRequest", onSent);
+    src.close();
+  };
 }
 
 function mountPair(el) {
   const src = new EventSource(el.dataset.src);
-  const qr = el.querySelector("[data-qr]");
-  const code = el.querySelector("[data-code]");
-  const status = document.querySelector("[data-status]");
-  const say = (text) => status && (status.textContent = text);
+  const $ = (sel) => el.querySelector(sel);
+  const qr = $("[data-qr]");
+  const code = $("[data-code]");
+  const say = (text, bad) => {
+    $("[data-status]").textContent = text;
+    $("[data-status]").classList.toggle("error", Boolean(bad));
+  };
+  const form = $("[data-pair-phone]");
+  const button = form.querySelector("button");
+  let over = false;
 
   src.addEventListener("qr", (e) => {
     const ev = data(e);
-    qr.replaceChildren(h("img", { src: ev.qr, alt: "WhatsApp pairing code", width: 320, height: 320 }));
+    if (ev && !over) qr.replaceChildren(h("img", { src: ev.qr, alt: "WhatsApp pairing code", width: 320, height: 320 }));
   });
   const showCode = (text) => {
     code.textContent = text;
     code.closest("[data-code-box]").hidden = false;
   };
   src.addEventListener("code", (e) => showCode(data(e).code));
+  // Once it is over, no code on the page works any more: take them away
+  // and leave one thing to press.
+  const end = (text) => {
+    over = true;
+    src.close();
+    qr.replaceChildren(h("p", {}, "This code no longer works."));
+    $("[data-qr-hint]").hidden = true;
+    code.closest("[data-code-box]").hidden = true;
+    button.disabled = true;
+    say("");
+    $("[data-ended-text]").textContent = text;
+    $("[data-ended]").hidden = false;
+    $("[data-ended]").scrollIntoView({ block: "nearest" });
+  };
   src.addEventListener("success", () => {
-    say("Linked. Taking you back…");
+    over = true;
     src.close();
-    setTimeout(() => (location.href = "/accounts"), 700);
+    qr.replaceChildren(h("p", {}, "Linked."));
+    $("[data-linked]").hidden = false;
+    say("");
+    setTimeout(() => (location.href = "/accounts"), 900);
   });
-  // EventSource also fires "error" for dropped connections; only ours carry data.
+  // EventSource also fires "error" for dropped connections; ours carry
+  // data. A closed one means the server no longer knows this pairing.
   src.addEventListener("error", (e) => {
-    if (!e.data) return;
-    say(data(e).message);
-    src.close();
+    if (e.data) end(data(e).message);
+    else if (src.readyState === EventSource.CLOSED && !over) end("This pairing has ended. Start again.");
   });
 
-  const form = el.querySelector("[data-pair-phone]");
-  form?.addEventListener("submit", async (e) => {
+  form.addEventListener("submit", async (e) => {
     e.preventDefault();
     say("Asking WhatsApp for a code…");
-    const res = await fetch(form.action, { method: "POST", body: new FormData(form) });
-    const text = await res.text();
-    if (res.ok) {
-      showCode(text);
-      say("Type this code on your phone.");
-    } else {
-      say(text);
+    button.disabled = true;
+    try {
+      const res = await fetch(form.action, { method: "POST", body: new FormData(form) });
+      const text = (await res.text()).trim();
+      if (res.ok) {
+        showCode(text);
+        say("Type this code on your phone.");
+      } else {
+        say(text, true);
+      }
+    } catch {
+      say("Could not reach hermitator. Check your connection and try again.", true);
     }
+    button.disabled = over;
   });
   return () => src.close();
 }
@@ -386,6 +537,7 @@ function mountCodex(el) {
   let src;
   start.addEventListener("click", () => {
     start.disabled = true;
+    message.classList.remove("error");
     message.textContent = "Starting the login inside your sandbox…";
     src = new EventSource(el.dataset.src);
     src.addEventListener("device_code", (e) => {
@@ -409,6 +561,7 @@ function mountCodex(el) {
       device.hidden = true;
       start.disabled = false;
       message.textContent = data(e).message;
+      message.classList.add("error");
     });
   });
   return () => src?.close();
@@ -423,16 +576,20 @@ function mountClaude(el) {
   const form = el.querySelector("[data-code-form]");
   const message = el.querySelector("[data-message]");
   let src, login;
+  const say = (text, bad) => {
+    message.textContent = text;
+    message.classList.toggle("error", Boolean(bad));
+  };
   const reset = (text) => {
     src?.close();
     signin.hidden = true;
     start.disabled = false;
     form.querySelector("button").disabled = false;
-    message.textContent = text;
+    say(text, true);
   };
   start.addEventListener("click", () => {
     start.disabled = true;
-    message.textContent = el.dataset.starting || "Starting claude setup-token inside your sandbox…";
+    say(el.dataset.starting || "Starting claude setup-token inside your sandbox…");
     src = new EventSource(el.dataset.src);
     src.addEventListener("url", (e) => {
       const ev = data(e);
@@ -443,7 +600,7 @@ function mountClaude(el) {
       login = ev.login;
       signin.querySelector("[data-url]").href = ev.verification_uri;
       signin.hidden = false;
-      message.textContent = "";
+      say("");
       form.querySelector("input").focus();
     });
     src.addEventListener("error", (e) => {
@@ -455,25 +612,25 @@ function mountClaude(el) {
     e.preventDefault();
     const body = new URLSearchParams({ login, code: form.elements.code.value });
     form.querySelector("button").disabled = true;
-    message.textContent = "Checking the code…";
+    say("Checking the code…");
     let res;
     try {
       res = await fetch(el.dataset.code, { method: "POST", body });
     } catch {
       form.querySelector("button").disabled = false;
-      message.textContent = "Could not reach hermitator; check your connection and press Connect again.";
+      say("Could not reach hermitator; check your connection and press Connect again.", true);
       return;
     }
     if (res.ok) {
       signin.hidden = true;
-      message.textContent = el.dataset.connected || "Claude is connected.";
+      say(el.dataset.connected || "Claude is connected.");
       setTimeout(() => location.reload(), 800);
       return;
     }
     const text = (await res.text()).trim();
     if (res.status === 400) {
       form.querySelector("button").disabled = false;
-      message.textContent = text;
+      say(text, true);
     } else {
       reset(text);
     }
@@ -500,11 +657,14 @@ function mountBrowser(el) {
   const address = el.querySelector("[data-url]");
   const tabs = el.querySelector("[data-tabs]");
   const message = el.querySelector("[data-message]");
+  const cover = el.querySelector("[data-cover]");
+  const again = el.querySelector("[data-reconnect]");
+  const waking = message.textContent;
   const ctx2d = canvas.getContext("2d");
   const scheme = location.protocol === "https:" ? "wss:" : "ws:";
-  const ws = new WebSocket(`${scheme}//${location.host}${el.dataset.src}`);
-  ws.binaryType = "blob";
-  const send = (msg) => ws.readyState === WebSocket.OPEN && ws.send(JSON.stringify(msg));
+  let ws;
+  let gone = false;
+  const send = (msg) => ws?.readyState === WebSocket.OPEN && ws.send(JSON.stringify(msg));
 
   const size = () => {
     const width = Math.round(canvas.parentElement.clientWidth);
@@ -523,8 +683,7 @@ function mountBrowser(el) {
   };
 
   let drawing = false;
-  ws.onopen = () => size();
-  ws.onmessage = async (e) => {
+  const onMessage = async (e) => {
     if (typeof e.data !== "string") {
       // Only the newest frame matters; one still decoding is skipped past.
       if (drawing) return;
@@ -533,14 +692,16 @@ function mountBrowser(el) {
         const img = await createImageBitmap(e.data);
         ctx2d.drawImage(img, 0, 0, canvas.width, canvas.height);
         img.close();
-        message.textContent = "";
+        cover.hidden = true;
       } catch {}
       drawing = false;
       return;
     }
     const ev = JSON.parse(e.data);
     if (ev.type === "error") {
+      failure = ev.message;
       message.textContent = ev.message;
+      cover.hidden = false;
     } else if (ev.type === "page") {
       if (document.activeElement !== address) address.value = ev.url === "about:blank" ? "" : ev.url;
       tabs.replaceChildren(...ev.tabs.map((t) => {
@@ -551,9 +712,28 @@ function mountBrowser(el) {
       tabs.hidden = ev.tabs.length < 2;
     }
   };
-  ws.onclose = () => {
-    if (!message.textContent) message.textContent = "Disconnected. Reload the page to connect again.";
+  // Until there is a picture, and again once the connection is lost, the
+  // screen says what is going on instead of showing a blank or stale page.
+  let failure = "";
+  const connect = () => {
+    failure = "";
+    message.textContent = waking;
+    again.hidden = true;
+    cover.hidden = false;
+    ws = new WebSocket(`${scheme}//${location.host}${el.dataset.src}`);
+    ws.binaryType = "blob";
+    ws.onopen = () => size();
+    ws.onmessage = onMessage;
+    ws.onclose = () => {
+      if (gone) return;
+      message.textContent = failure || "Disconnected from the browser.";
+      again.hidden = false;
+      cover.hidden = false;
+    };
   };
+  connect();
+  size();
+  again.addEventListener("click", connect);
 
   // A tap clicks; a drag scrolls the page under it.
   let start = null;
@@ -613,20 +793,31 @@ function mountBrowser(el) {
   tabs.addEventListener("change", () => send({ type: "tab", id: tabs.value }));
   window.addEventListener("resize", onResize);
   return () => {
+    gone = true;
     window.removeEventListener("resize", onResize);
     ws.close();
   };
 }
 
 async function mountTerminal(el) {
-  await loadScript(el.dataset.xterm);
-  await loadScript(el.dataset.fit);
+  const screen = el.querySelector("[data-screen]");
+  const status = el.querySelector("[data-conn]");
+  const again = el.querySelector("[data-reconnect]");
+  const waking = status.textContent;
+  try {
+    await loadScript(el.dataset.xterm);
+    await loadScript(el.dataset.fit);
+  } catch {
+    status.textContent = "Could not load the terminal. Reload the page.";
+    return;
+  }
+  if (!document.contains(el)) return;
   const term = new Terminal({
     cursorBlink: true,
     fontFamily: getComputedStyle(document.documentElement).getPropertyValue("--mono"),
     fontSize: 14,
     theme: {
-      background: "#0b0d0e",
+      background: "#0b0d0f",
       scrollbarSliderBackground: "rgba(255, 255, 255, 0.12)",
       scrollbarSliderHoverBackground: "rgba(255, 255, 255, 0.22)",
       scrollbarSliderActiveBackground: "rgba(255, 255, 255, 0.3)",
@@ -634,27 +825,48 @@ async function mountTerminal(el) {
   });
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
-  term.open(el);
+  term.open(screen);
   fit.fit();
 
   const scheme = location.protocol === "https:" ? "wss:" : "ws:";
-  const ws = new WebSocket(`${scheme}//${location.host}${el.dataset.src}`);
-  ws.binaryType = "arraybuffer";
   const encoder = new TextEncoder();
+  let ws;
+  let gone = false;
   const resize = () => {
     fit.fit();
     if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows }));
   };
-  term.write("\x1b[2mWaking the sandbox…\x1b[0m\r\n");
-  ws.onopen = () => {
-    resize();
-    term.focus();
+  const connect = () => {
+    again.hidden = true;
+    status.textContent = waking;
+    ws = new WebSocket(`${scheme}//${location.host}${el.dataset.src}`);
+    ws.binaryType = "arraybuffer";
+    let shell = false;
+    ws.onopen = () => {
+      resize();
+      term.focus();
+    };
+    ws.onmessage = (e) => {
+      if (!shell) status.textContent = "Connected.";
+      shell = true;
+      term.write(new Uint8Array(e.data));
+    };
+    ws.onclose = () => {
+      if (gone) return;
+      term.write("\r\n");
+      status.textContent = shell ? "Disconnected. The shell has ended." : "Could not connect to the sandbox.";
+      again.hidden = false;
+    };
   };
-  ws.onmessage = (e) => term.write(new Uint8Array(e.data));
-  ws.onclose = () => term.write("\r\n\x1b[2m[disconnected]\x1b[0m\r\n");
+  connect();
+  again.addEventListener("click", () => {
+    term.reset();
+    connect();
+  });
   term.onData((d) => ws.readyState === WebSocket.OPEN && ws.send(encoder.encode(d)));
   window.addEventListener("resize", resize);
   return () => {
+    gone = true;
     window.removeEventListener("resize", resize);
     ws.close();
     term.dispose();

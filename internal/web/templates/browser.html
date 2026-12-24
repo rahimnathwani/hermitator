@@ -11,6 +11,7 @@
   <select data-tabs hidden aria-label="Tabs"></select>
   <div class="browser-screen">
     <canvas data-screen aria-label="The agent's browser"></canvas>
+    <div class="cover" data-cover><p data-message role="status">Waking {{$a.Name}} and starting its browser…</p><button type="button" class="small" data-reconnect hidden>{{icon "restart"}}Try again</button></div>
     <input data-keys class="browser-keys" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" aria-label="Type into the page">
   </div>
   <div class="browser-keyrow">
@@ -19,7 +20,6 @@
     <button type="button" class="small ghost" data-key="Backspace">Delete</button>
     <button type="button" class="small ghost" data-key="Tab">Tab</button>
   </div>
-  <p data-message role="status" class="hint">Starting the browser inside the sandbox…</p>
-  <p class="hint">The agent stays awake while this page is open. Tap to click, drag to scroll, and use <em>Keyboard</em> to type into the field you tapped. Tell the agent in the chat when you are done.</p>
+  <p class="hint">{{$a.Name}} stays awake while this page is open. Tap to click, drag to scroll, and use <em>Keyboard</em> to type into the field you tapped. Tell the agent in the chat when you are done.</p>
 </div>
 {{end}}

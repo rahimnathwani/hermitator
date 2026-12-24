@@ -57,7 +57,7 @@ func (s *Server) saveProvider(w http.ResponseWriter, r *http.Request, v *viewer)
 	if raw := strings.ReplaceAll(formValue(r, "context_window"), ",", ""); raw != "" {
 		n, err := strconv.Atoi(raw)
 		if err != nil {
-			s.back(w, r, "/settings", "The context window is a number of tokens, like 262144; leave it empty if you do not know it.")
+			s.refuse(w, r, "/settings", "The context window is a number of tokens, like 262144; leave it empty if you do not know it.")
 			return
 		}
 		p.ContextWindow = n
@@ -65,7 +65,7 @@ func (s *Server) saveProvider(w http.ResponseWriter, r *http.Request, v *viewer)
 	_, err := s.Store.Provider(r.Context(), v.User.ID, strings.ToLower(p.Name))
 	isNew := err != nil
 	if err := s.Vault.SaveProvider(r.Context(), p, formValue(r, "key")); err != nil {
-		s.back(w, r, "/settings", "Could not save the provider: "+err.Error()+".")
+		s.refuse(w, r, "/settings", "Could not save the provider: "+err.Error()+".")
 		return
 	}
 	s.audit(r, v, "provider.set", fmt.Sprintf("%s %s %s", p.Name, p.API, p.BaseURL))
@@ -82,10 +82,10 @@ func (s *Server) deleteProvider(w http.ResponseWriter, r *http.Request, v *viewe
 	name := formValue(r, "name")
 	if err := s.Vault.DeleteProvider(r.Context(), v.User.ID, name); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			s.back(w, r, "/settings", "No such provider.")
+			s.refuse(w, r, "/settings", "No such provider.")
 			return
 		}
-		s.back(w, r, "/settings", "Could not remove it: "+err.Error())
+		s.refuse(w, r, "/settings", "Could not remove it: "+err.Error())
 		return
 	}
 	s.audit(r, v, "provider.delete", name)
@@ -121,7 +121,7 @@ func (s *Server) extraViews(ctx context.Context, userID string) map[string]extra
 func (s *Server) saveExtraModels(w http.ResponseWriter, r *http.Request, v *viewer) {
 	provider := formValue(r, "provider")
 	if err := s.Vault.SaveExtraModels(r.Context(), v.User.ID, provider, r.FormValue("models")); err != nil {
-		s.back(w, r, "/settings", "Could not save them: "+err.Error()+".")
+		s.refuse(w, r, "/settings", "Could not save them: "+err.Error()+".")
 		return
 	}
 	s.audit(r, v, "extra-models.set", provider)

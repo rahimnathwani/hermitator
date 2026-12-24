@@ -55,7 +55,7 @@ func (s *Server) accountsPage(w http.ResponseWriter, r *http.Request, v *viewer)
 func (s *Server) startPairing(w http.ResponseWriter, r *http.Request, v *viewer) {
 	p, err := s.Gateway.StartPairing(r.Context(), v.User.ID)
 	if err != nil {
-		s.back(w, r, "/accounts", "Could not reach WhatsApp: "+err.Error())
+		s.refuse(w, r, "/accounts", "Could not reach WhatsApp: "+err.Error())
 		return
 	}
 	http.Redirect(w, r, "/accounts/pair/"+p.ID, http.StatusSeeOther)
@@ -117,14 +117,14 @@ func (s *Server) pairPhone(w http.ResponseWriter, r *http.Request, v *viewer) {
 func (s *Server) setFallback(w http.ResponseWriter, r *http.Request, v *viewer) {
 	acct, err := s.accountFor(r, v)
 	if err != nil {
-		http.NotFound(w, r)
+		s.fail(w, r, v, http.StatusNotFound, "That WhatsApp number or agent is no longer here.")
 		return
 	}
 	agentID := formValue(r, "agent")
 	if agentID != "" {
 		a, err := s.Store.Agent(r.Context(), agentID)
 		if err != nil || a.UserID != v.User.ID {
-			http.NotFound(w, r)
+			s.fail(w, r, v, http.StatusNotFound, "That WhatsApp number or agent is no longer here.")
 			return
 		}
 	}
@@ -139,12 +139,12 @@ func (s *Server) connectAgent(w http.ResponseWriter, r *http.Request, v *viewer)
 	agentID := formValue(r, "agent")
 	a, err := s.Store.Agent(r.Context(), agentID)
 	if err != nil || a.UserID != v.User.ID {
-		s.back(w, r, "/accounts", "Choose which of your agents answers it.")
+		s.refuse(w, r, "/accounts", "Choose which of your agents answers it.")
 		return
 	}
 	acct, err := s.Gateway.ConnectAgent(r.Context(), v.User.ID, formValue(r, "key"), formValue(r, "name"), a.ID)
 	if err != nil {
-		s.back(w, r, "/accounts", "Could not connect the agent: "+err.Error())
+		s.refuse(w, r, "/accounts", "Could not connect the agent: "+err.Error())
 		return
 	}
 	s.audit(r, v, "account.connect-agent", "account="+acct.ID+" agent="+a.ID)
@@ -155,11 +155,11 @@ func (s *Server) connectAgent(w http.ResponseWriter, r *http.Request, v *viewer)
 func (s *Server) replaceAgentKey(w http.ResponseWriter, r *http.Request, v *viewer) {
 	acct, err := s.accountFor(r, v)
 	if err != nil || !acct.AgentAPI() {
-		http.NotFound(w, r)
+		s.fail(w, r, v, http.StatusNotFound, "That WhatsApp number or agent is no longer here.")
 		return
 	}
 	if err := s.Gateway.ReplaceAgentKey(r.Context(), acct.ID, formValue(r, "key")); err != nil {
-		s.back(w, r, "/accounts", "Could not use that key: "+err.Error())
+		s.refuse(w, r, "/accounts", "Could not use that key: "+err.Error())
 		return
 	}
 	s.audit(r, v, "account.agent-key", "account="+acct.ID)
@@ -169,7 +169,7 @@ func (s *Server) replaceAgentKey(w http.ResponseWriter, r *http.Request, v *view
 func (s *Server) setKind(w http.ResponseWriter, r *http.Request, v *viewer) {
 	acct, err := s.accountFor(r, v)
 	if err != nil {
-		http.NotFound(w, r)
+		s.fail(w, r, v, http.StatusNotFound, "That WhatsApp number or agent is no longer here.")
 		return
 	}
 	kind := formValue(r, "kind")
@@ -190,12 +190,12 @@ func (s *Server) setKind(w http.ResponseWriter, r *http.Request, v *viewer) {
 func (s *Server) deleteAccount(w http.ResponseWriter, r *http.Request, v *viewer) {
 	acct, err := s.accountFor(r, v)
 	if err != nil {
-		http.NotFound(w, r)
+		s.fail(w, r, v, http.StatusNotFound, "That WhatsApp number or agent is no longer here.")
 		return
 	}
 	if acct.AgentAPI() {
 		if err := s.Gateway.Remove(r.Context(), acct.ID); err != nil {
-			s.back(w, r, "/accounts", "Could not disconnect the agent: "+err.Error())
+			s.refuse(w, r, "/accounts", "Could not disconnect the agent: "+err.Error())
 			return
 		}
 		s.audit(r, v, "account.remove", "account="+acct.ID+" agent-api")
@@ -205,11 +205,11 @@ func (s *Server) deleteAccount(w http.ResponseWriter, r *http.Request, v *viewer
 	// Linking a number again takes the phone in hand, and every chat
 	// through it needs a new /link, so removal asks for proof.
 	if formValue(r, "confirm") != lastFour(acct.Phone) {
-		s.back(w, r, "/accounts", "Type the last four digits of the number to remove it.")
+		s.refuse(w, r, "/accounts", "Type the last four digits of the number to remove it.")
 		return
 	}
 	if err := s.Gateway.Remove(r.Context(), acct.ID); err != nil {
-		s.back(w, r, "/accounts", "Could not remove the account: "+err.Error())
+		s.refuse(w, r, "/accounts", "Could not remove the account: "+err.Error())
 		return
 	}
 	s.audit(r, v, "account.remove", "account="+acct.ID+" phone="+acct.Phone)

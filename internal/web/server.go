@@ -20,6 +20,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/rahimnathwani/hermitator/internal/gateway"
 	"github.com/rahimnathwani/hermitator/internal/ids"
@@ -117,7 +119,7 @@ func (s *Server) Handler() (http.Handler, error) {
 	tenant("GET /agents/{id}/card", s.agentCard)
 	tenant("GET /agents/{id}/chats", s.agentChatsPage)
 	tenant("POST /agents/{id}/use-image-harnesses", s.useImageHarnesses)
-	tenant("POST /agents/{id}/routes/history", s.routeHistory)
+	tenant("GET /agents/{id}/linked", s.agentLinked)
 	tenant("POST /agents/{id}/previews/delete", s.deletePreviews)
 	tenant("GET /agents/{id}/risk", s.workAtRisk)
 	tenant("POST /agents/{id}/tasks/{tid}/{action}", s.taskAction)
@@ -186,6 +188,12 @@ func (s *Server) Handler() (http.Handler, error) {
 	// Ending impersonation is checked against the real (acting) user.
 	mux.Handle("POST /admin/stop-impersonating", s.authed(s.stopImpersonating))
 
+	// Anything else gets a page that says so, not a line of plain text.
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		v, _ := s.loadViewer(r)
+		s.fail(w, r, v, http.StatusNotFound, "There is no page at this address.")
+	})
+
 	// Caddy asks before getting a certificate for a preview hostname.
 	mux.HandleFunc("GET /preview-allowed", s.previewAllowed)
 
@@ -219,6 +227,14 @@ func (s *Server) authed(h handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		v, err := s.loadViewer(r)
 		if err != nil {
+			if r.Header.Get("HX-Request") != "" {
+				// htmx would follow a redirect and put the login page
+				// where the answer goes, such as inside a table row; this
+				// header makes it load the login page as a page.
+				w.Header().Set("HX-Redirect", "/login?next="+url.QueryEscape(currentPage(r)))
+				http.Error(w, "Your session has ended. Log in again.", http.StatusUnauthorized)
+				return
+			}
 			if r.Method == http.MethodGet && !strings.HasSuffix(r.URL.Path, "/events") && !strings.HasSuffix(r.URL.Path, "/ws") {
 				http.Redirect(w, r, "/login?next="+url.QueryEscape(r.URL.RequestURI()), http.StatusSeeOther)
 				return
@@ -228,6 +244,18 @@ func (s *Server) authed(h handler) http.Handler {
 		}
 		h(w, r, v)
 	})
+}
+
+// currentPage is the address the browser is showing when htmx makes a
+// request, to come back to after logging in.
+func currentPage(r *http.Request) string {
+	if r.Method == http.MethodGet && r.Header.Get("HX-Boosted") != "" {
+		return r.URL.RequestURI() // a link: where it was going
+	}
+	if u, err := url.Parse(r.Header.Get("HX-Current-URL")); err == nil && u.Path != "" {
+		return u.RequestURI()
+	}
+	return "/"
 }
 
 func (s *Server) loadViewer(r *http.Request) (*viewer, error) {
@@ -264,7 +292,7 @@ func (s *Server) tenantOnly(h handler) handler {
 				http.Redirect(w, r, "/admin/users", http.StatusSeeOther)
 				return
 			}
-			http.Error(w, "Admins do not own agents or WhatsApp accounts. Impersonate a user first.", http.StatusForbidden)
+			s.fail(w, r, v, http.StatusForbidden, "Admins do not own agents or WhatsApp accounts. To see someone's, choose Act as on the Users page.")
 			return
 		}
 		h(w, r, v)
@@ -274,7 +302,11 @@ func (s *Server) tenantOnly(h handler) handler {
 func (s *Server) adminOnly(h handler) handler {
 	return func(w http.ResponseWriter, r *http.Request, v *viewer) {
 		if !v.Actor.IsAdmin() || v.Impersonating() {
-			http.Error(w, "forbidden", http.StatusForbidden)
+			why := "Only admins can open this page."
+			if v.Impersonating() {
+				why = "Stop acting as " + v.User.Email + " to use the admin pages."
+			}
+			s.fail(w, r, v, http.StatusForbidden, why)
 			return
 		}
 		h(w, r, v)
@@ -299,19 +331,41 @@ func (s *Server) cookie(name string) string {
 	return name
 }
 
-func (s *Server) setFlash(w http.ResponseWriter, msg string) {
-	http.SetCookie(w, &http.Cookie{Name: s.cookie(flashCookie), Value: url.QueryEscape(msg), Path: "/", MaxAge: 60,
+// flash is a message for the next page. A failure looks different from a
+// success and stays until dismissed.
+type flash struct {
+	Text  string
+	Error bool
+}
+
+// flashError marks a failure in the flash cookie. A message cannot start
+// with it by accident: query escaping never produces a "!".
+const flashError = "!"
+
+func (s *Server) setFlash(w http.ResponseWriter, msg string) { s.putFlash(w, url.QueryEscape(msg)) }
+
+func (s *Server) putFlash(w http.ResponseWriter, value string) {
+	http.SetCookie(w, &http.Cookie{Name: s.cookie(flashCookie), Value: value, Path: "/", MaxAge: 60,
 		HttpOnly: true, Secure: s.secureCookies(), SameSite: http.SameSiteLaxMode})
 }
 
-func (s *Server) takeFlash(w http.ResponseWriter, r *http.Request) string {
+func (s *Server) takeFlash(w http.ResponseWriter, r *http.Request) *flash {
+	// A part of a page refreshing itself has nowhere to show the message;
+	// it waits for the next whole page.
+	if r.Header.Get("HX-Request") != "" && r.Header.Get("HX-Boosted") == "" {
+		return nil
+	}
 	c, err := r.Cookie(s.cookie(flashCookie))
 	if err != nil {
-		return ""
+		return nil
 	}
 	http.SetCookie(w, &http.Cookie{Name: s.cookie(flashCookie), Path: "/", MaxAge: -1, Secure: s.secureCookies()})
-	msg, _ := url.QueryUnescape(c.Value)
-	return msg
+	value, failed := strings.CutPrefix(c.Value, flashError)
+	msg, err := url.QueryUnescape(value)
+	if err != nil || msg == "" {
+		return nil
+	}
+	return &flash{Text: msg, Error: failed}
 }
 
 // back redirects to the referring page (or fallback) with a flash message.
@@ -319,6 +373,29 @@ func (s *Server) back(w http.ResponseWriter, r *http.Request, fallback, flash st
 	if flash != "" {
 		s.setFlash(w, flash)
 	}
+	s.goBack(w, r, fallback)
+}
+
+// refuse is back for something that did not happen: the message says why,
+// and shows as a failure.
+func (s *Server) refuse(w http.ResponseWriter, r *http.Request, fallback, why string) {
+	s.putFlash(w, flashError+url.QueryEscape(why))
+	s.goBack(w, r, fallback)
+}
+
+// sentence words an error for the page: errors start in lower case, for
+// logs.
+func sentence(err error) string {
+	msg := err.Error()
+	first, size := utf8.DecodeRuneInString(msg)
+	msg = string(unicode.ToUpper(first)) + msg[size:]
+	if !strings.HasSuffix(msg, ".") {
+		msg += "."
+	}
+	return msg
+}
+
+func (s *Server) goBack(w http.ResponseWriter, r *http.Request, fallback string) {
 	target := fallback
 	if ref, err := url.Parse(r.Referer()); err == nil && ref.Path != "" && sameOrigin(r, ref) {
 		target = ref.RequestURI()

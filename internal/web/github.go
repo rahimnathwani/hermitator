@@ -60,7 +60,7 @@ func (s *Server) saveGitHub(w http.ResponseWriter, r *http.Request, v *viewer) {
 	}
 	token := strings.TrimSpace(r.FormValue("value"))
 	if token == "" || strings.ContainsAny(token, " \t\r\n") {
-		s.back(w, r, "/settings", "Paste a GitHub token: run `gh auth token`, or make a fine-grained personal access token.")
+		s.refuse(w, r, "/settings", "Paste a GitHub token: run `gh auth token`, or make a fine-grained personal access token.")
 		return
 	}
 	lookup := s.GitHub
@@ -69,11 +69,11 @@ func (s *Server) saveGitHub(w http.ResponseWriter, r *http.Request, v *viewer) {
 	}
 	u, err := lookup(ctx, token)
 	if err != nil {
-		s.back(w, r, "/settings", "GitHub did not accept that token: "+err.Error())
+		s.refuse(w, r, "/settings", "GitHub did not accept that token: "+err.Error())
 		return
 	}
 	if err := s.Vault.PutSecret(ctx, v.User.ID, store.SecretGitHubToken, token); err != nil {
-		s.back(w, r, "/settings", "Could not save: "+err.Error())
+		s.refuse(w, r, "/settings", "Could not save: "+err.Error())
 		return
 	}
 	s.Store.SetGitHubLogin(ctx, v.User.ID, u.Login)
@@ -98,7 +98,7 @@ func (s *Server) saveGitHub(w http.ResponseWriter, r *http.Request, v *viewer) {
 func (s *Server) saveIdentity(w http.ResponseWriter, r *http.Request, v *viewer) {
 	name, email := formValue(r, "git_name"), formValue(r, "git_email")
 	if (name == "") != (email == "") || (email != "" && !strings.Contains(email, "@")) || len(name) > 200 || len(email) > 200 {
-		s.back(w, r, "/settings", "Give both a name and an email address for commits, or neither.")
+		s.refuse(w, r, "/settings", "Give both a name and an email address for commits, or neither.")
 		return
 	}
 	s.Store.SetGitIdentity(r.Context(), v.User.ID, name, email)
@@ -125,25 +125,25 @@ func (s *Server) saveEnvSecret(w http.ResponseWriter, r *http.Request, v *viewer
 	value := r.FormValue("value")
 	switch {
 	case !envName.MatchString(name):
-		s.back(w, r, "/settings", "A secret's name is an environment variable name: capital letters, digits and underscores, like STRIPE_KEY.")
+		s.refuse(w, r, "/settings", "A secret's name is an environment variable name: capital letters, digits and underscores, like STRIPE_KEY.")
 		return
 	case reserved(name):
-		s.back(w, r, "/settings", name+" is set by hermitator itself; choose another name.")
+		s.refuse(w, r, "/settings", name+" is set by hermitator itself; choose another name.")
 		return
 	case strings.TrimSpace(value) == "" || len(value) > 8192:
-		s.back(w, r, "/settings", "Paste the secret's value (at most 8 KB).")
+		s.refuse(w, r, "/settings", "Paste the secret's value (at most 8 KB).")
 		return
 	}
 	var hosts []string
 	for _, h := range strings.FieldsFunc(strings.ToLower(formValue(r, "hosts")), func(r rune) bool { return r == ',' || r == ' ' }) {
 		if !catalog.ValidHost(h) {
-			s.back(w, r, "/settings", h+" is not a host name; give names like api.stripe.com, separated by spaces.")
+			s.refuse(w, r, "/settings", h+" is not a host name; give names like api.stripe.com, separated by spaces.")
 			return
 		}
 		hosts = append(hosts, h)
 	}
 	if err := s.Vault.PutSecret(r.Context(), v.User.ID, store.SecretEnvPrefix+name, value); err != nil {
-		s.back(w, r, "/settings", "Could not save: "+err.Error())
+		s.refuse(w, r, "/settings", "Could not save: "+err.Error())
 		return
 	}
 	s.Store.SetSecretHosts(r.Context(), v.User.ID, name, hosts)
@@ -155,7 +155,7 @@ func (s *Server) saveEnvSecret(w http.ResponseWriter, r *http.Request, v *viewer
 func (s *Server) deleteEnvSecret(w http.ResponseWriter, r *http.Request, v *viewer) {
 	name := formValue(r, "name")
 	if !envName.MatchString(name) {
-		http.NotFound(w, r)
+		s.fail(w, r, v, http.StatusNotFound, "That is no longer here.")
 		return
 	}
 	s.Vault.PutSecret(r.Context(), v.User.ID, store.SecretEnvPrefix+name, "")
@@ -189,10 +189,10 @@ func (s *Server) saveEgress(w http.ResponseWriter, r *http.Request, v *viewer) {
 	waiting, err := s.Agents.SetEgress(r.Context(), v.User.ID, on)
 	switch {
 	case errors.Is(err, orchestrator.ErrNoEgress):
-		s.back(w, r, "/settings", "This server runs agents without gVisor, so there is no egress proxy to turn on.")
+		s.refuse(w, r, "/settings", "This server runs agents without gVisor, so there is no egress proxy to turn on.")
 		return
 	case err != nil:
-		s.back(w, r, "/settings", "Could not save: "+err.Error())
+		s.refuse(w, r, "/settings", "Could not save: "+err.Error())
 		return
 	}
 	s.audit(r, v, "settings.egress", fmt.Sprint(on))
