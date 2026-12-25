@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"math/big"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 	"text/tabwriter"
 
 	"github.com/rahimnathwani/hermitator/internal/auth"
@@ -165,7 +167,10 @@ func doctor() error {
 		return err
 	}
 	fmt.Println("hermitator", version)
-	checks := hostops.Doctor(context.Background(), cfg)
+	// Ctrl-C still clears up the sandbox the sleep check starts.
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	checks := hostops.Doctor(ctx, cfg)
 	for _, c := range checks {
 		switch {
 		case c.Note != "":

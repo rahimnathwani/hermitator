@@ -93,7 +93,7 @@ direct chat with the agents' number, or their own chat with themselves
 | Command | |
 |---|---|
 | `/host` | Version, uptime, load, memory, disk, agents awake and working, WhatsApp numbers connected |
-| `/host doctor` | `hermitator doctor`'s checks |
+| `/host doctor` | `hermitator doctor`'s checks, among them that a program left running survives a sleep |
 | `/host logs`, `/host logs 50` | The last warnings and errors from the journal, with every stored secret removed |
 | `/host image`, `/host image update` | The agent image and its updates; build one now if there are new releases |
 | `/host restart` | Restart hermitator, after asking; sandboxes keep running, and it says when it is back |

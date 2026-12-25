@@ -72,6 +72,12 @@ the list, it checkpoints. (`runsc ps` listed the same until gVisor's
 release-20261207, which made it list the sandbox's own host process.) Before
 either, it removes credential files from the sandbox.
 
+Whether a gVisor release still does all this only shows on a real host, and
+when it does not, agents lose their background programs without any error.
+So `hermitator doctor` tries it: a small sandbox of its own, with no network,
+sleeps and wakes through the same code, and a program in it that counts in
+memory has to carry on counting (`internal/sandbox/sleepcheck.go`).
+
 The **reaper** runs every 15 seconds and suspends running agents that have
 been idle for their timeout (five minutes by default), unless a turn, a
 terminal or a login is holding them awake.

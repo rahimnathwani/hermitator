@@ -1,15 +1,20 @@
 package hostops
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
+	"time"
 
 	"github.com/rahimnathwani/hermitator/internal/config"
+	"github.com/rahimnathwani/hermitator/internal/guestfiles"
 	"github.com/rahimnathwani/hermitator/internal/media"
 	"github.com/rahimnathwani/hermitator/internal/sandbox"
 	"github.com/rahimnathwani/hermitator/internal/secrets"
@@ -71,6 +76,7 @@ func Doctor(ctx context.Context, cfg *config.Config) []Check {
 		note("runtime", "unsafe-local (no isolation)")
 	}
 
+	ready := !Failed(out)
 	images := &sandbox.Images{Dir: cfg.ImagesDir()}
 	if fams := images.Families(); len(fams) == 0 {
 		check("base images", fmt.Errorf("none in %s", cfg.ImagesDir()), "build one with deploy/build-image.sh")
@@ -79,6 +85,18 @@ func Doctor(ctx context.Context, cfg *config.Config) []Check {
 			cur, _ := images.Current(f)
 			_, err := images.Resolve(cur)
 			check("image "+f+" → "+cur, err, "")
+		}
+		// With something missing it would only fail for the same reason
+		// again.
+		if cfg.Runtime == "runsc" {
+			if !ready || Failed(out) {
+				note("sleep and wake", "not tried until the checks above pass")
+			} else if err := checkSleep(ctx, cfg, images, fams[0]); errors.Is(err, errCheckRunning) {
+				note("sleep and wake", err.Error())
+			} else {
+				check("sleep and wake", err,
+					"agents may lose the programs they left running whenever they sleep. After a gVisor upgrade, go back to the version before it: GVISOR_RELEASE in deploy/install.sh")
+			}
 		}
 	}
 
@@ -89,6 +107,67 @@ func Doctor(ctx context.Context, cfg *config.Config) []Check {
 		note("voice transcription", "disabled; install whisper-cli and a model to enable it")
 	}
 	return out
+}
+
+// checkSleep has a small sandbox of its own sleep and wake, on the image
+// new agents get. It has no network and shares nothing with any agent.
+func checkSleep(ctx context.Context, cfg *config.Config, images *sandbox.Images, family string) error {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	name, err := images.Current(family)
+	if err != nil {
+		return err
+	}
+	img, err := images.Resolve(name)
+	if err != nil {
+		return err
+	}
+	// Beside the agents' own directories, so on the same filesystem.
+	dir := filepath.Join(cfg.DataDir, "doctor")
+	for _, d := range []string{dir, cfg.RunscRoot} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			return err
+		}
+	}
+	unlock, err := lockDir(dir)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	toolsDir := filepath.Join(dir, "tools")
+	defer os.RemoveAll(toolsDir)
+	tools, err := sandbox.InstallTools(toolsDir, cfg.Guest, guestfiles.FS)
+	if err != nil {
+		return err
+	}
+	// The runtime logs why it could not restore, and carries on.
+	var log bytes.Buffer
+	r := &sandbox.Runsc{Binary: cfg.Runsc, Root: cfg.RunscRoot, Platform: cfg.Platform, Network: &sandbox.Network{},
+		Log: slog.New(slog.NewTextHandler(&log, nil))}
+	err = sandbox.CheckSleep(ctx, r, &sandbox.Spec{
+		ID: "doctor", Dir: filepath.Join(dir, "sandbox"), Image: img, MemoryMB: 512, Tools: tools,
+	})
+	if err != nil && log.Len() > 0 {
+		err = fmt.Errorf("%w\n%s", err, strings.TrimSpace(log.String()))
+	}
+	return err
+}
+
+var errCheckRunning = errors.New("not tried; another check is running, so try again in a minute")
+
+// lockDir keeps a second check, from the chat or another terminal, from
+// destroying the sandbox of the first. The kernel drops the lock when the
+// process ends, however it ends.
+func lockDir(dir string) (unlock func(), err error) {
+	f, err := os.Open(dir)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		f.Close()
+		return nil, errCheckRunning
+	}
+	return func() { f.Close() }, nil
 }
 
 func hasFilesystem(name string) error {

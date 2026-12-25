@@ -17,6 +17,8 @@ import (
 // the bridge addressed to the host or to private ranges, and outbound
 // traffic is masqueraded. Agents reach the internet and nothing else.
 type Network struct {
+	// Bridge is empty for sandboxes that get a namespace with only
+	// loopback in it, and so reach nothing.
 	Bridge string
 	Subnet netip.Prefix
 	// EgressPort is where the egress proxy listens on the gateway. HTTPS
@@ -176,6 +178,10 @@ func (n *Network) Attach(ctx context.Context, id string, ip netip.Addr) error {
 			return err
 		}
 	}
+	if n.Bridge == "" {
+		_, err := command(ctx, "ip", "-n", ns, "link", "set", "lo", "up")
+		return err
+	}
 	if _, err := command(ctx, "ip", "link", "show", veth); err != nil {
 		if _, err := command(ctx, "ip", "link", "add", veth, "type", "veth", "peer", "name", "eth0", "netns", ns); err != nil {
 			return err
@@ -202,12 +208,19 @@ func (n *Network) Attach(ctx context.Context, id string, ip netip.Addr) error {
 // Detach removes an agent's namespace and veth, and its place in the
 // anti-spoofing set.
 func (n *Network) Detach(ctx context.Context, id string) error {
+	if n.Bridge == "" {
+		return n.removeNamespace(ctx, id)
+	}
 	if out, err := command(ctx, "nft", "-j", "list", "set", "bridge", "hermitator", "ports"); err == nil {
 		for _, ip := range portAddrs(out, vethName(id)) {
 			command(ctx, "nft", "delete", "element", "bridge", "hermitator", "ports", "{", vethName(id), ".", ip, "}")
 		}
 	}
 	command(ctx, "ip", "link", "del", vethName(id))
+	return n.removeNamespace(ctx, id)
+}
+
+func (n *Network) removeNamespace(ctx context.Context, id string) error {
 	if _, err := os.Stat(n.NamespacePath(id)); err == nil {
 		if _, err := command(ctx, "ip", "netns", "del", nsName(id)); err != nil {
 			return err
