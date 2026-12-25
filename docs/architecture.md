@@ -66,8 +66,10 @@ verbatim, because the checkpoint was taken against those exact mounts. If a
 restore fails (after a gVisor upgrade, say), the checkpoint is discarded and
 the sandbox boots cold: files survive, memory does not.
 
-**Suspend** runs `runsc ps`. If PID 1 is the only process, it kills the
-sandbox; its state is already on disk. Otherwise it checkpoints. Before
+**Suspend** runs `runsc debug --ps`. If PID 1 is the only process, it kills
+the sandbox; its state is already on disk. Otherwise, or if it cannot read
+the list, it checkpoints. (`runsc ps` listed the same until gVisor's
+release-20261207, which made it list the sandbox's own host process.) Before
 either, it removes credential files from the sandbox.
 
 The **reaper** runs every 15 seconds and suspends running agents that have

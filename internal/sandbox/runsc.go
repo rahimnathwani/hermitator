@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -233,9 +234,10 @@ func (r *Runsc) Suspend(ctx context.Context, s *Spec) (string, error) {
 	}
 	ps, err := r.processes(ctx, s.ID)
 	if err != nil {
-		return "", err
-	}
-	if IdleProcesses(ps) {
+		// Not knowing what runs is no reason to kill it. A checkpoint of
+		// a sandbox with nothing in it only costs some disk.
+		r.Log.Warn("cannot list processes; checkpointing in case something runs", "agent", s.ID, "err", err)
+	} else if IdleProcesses(ps) {
 		r.kill(ctx, s.ID)
 		return Stopped, nil
 	}
@@ -298,12 +300,19 @@ func (r *Runsc) Processes(ctx context.Context, s *Spec) ([]Process, error) {
 }
 
 func (r *Runsc) processes(ctx context.Context, id string) ([]Process, error) {
-	// `runsc ps --format json` only lists PIDs, so parse the table.
-	out, err := r.run(ctx, "ps", id)
+	// Not `runsc ps`: since release-20261207 it lists the sandbox's own
+	// process on the host instead of those inside.
+	out, err := r.run(ctx, "debug", "--ps", id)
 	if err != nil {
 		return nil, err
 	}
-	return parsePS(out), nil
+	ps := parsePS(out)
+	// Init is always there. A list without it is one we cannot read, which
+	// must not pass for a sandbox where nothing runs.
+	if !slices.ContainsFunc(ps, func(p Process) bool { return p.PID == 1 }) {
+		return nil, fmt.Errorf("runsc debug --ps: no init in %q", out)
+	}
+	return ps, nil
 }
 
 func parsePS(out []byte) []Process {
