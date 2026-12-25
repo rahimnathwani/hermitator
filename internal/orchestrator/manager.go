@@ -96,6 +96,8 @@ type Manager struct {
 
 	msgr    im.Messenger
 	replies sentReplies
+	// tagging holds the chats whose member tag is being set right now.
+	tagging sync.Map
 	// bg counts background deliveries in flight, and loops the goroutines
 	// that run until the context ends (actors, the reaper, the scheduler,
 	// the resender), for Wait. stopped, under mu, is set by Wait, after
@@ -634,6 +636,11 @@ func (nopMessenger) Typing(context.Context, string, string, bool) error { return
 func (nopMessenger) MarkRead(context.Context, string, string, string, string) error {
 	return nil
 }
+func (nopMessenger) CreateGroup(context.Context, string, string, []string) (im.NewGroup, error) {
+	return im.NewGroup{}, errors.ErrUnsupported
+}
+func (nopMessenger) LeaveGroup(context.Context, string, string) error      { return nil }
+func (nopMessenger) TagSelf(context.Context, string, string, string) error { return nil }
 
 // NewerImage returns the newest version of an agent's image family, or ""
 // if the agent already runs it.

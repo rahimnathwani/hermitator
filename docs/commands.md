@@ -66,14 +66,28 @@ new provider's default and keeps the conversation; if the new provider
 fails on it, `/new` starts afresh. Keys are added in the panel. The agent's Settings tab has the same
 choices, and its Overview shows which model each turn actually ran on.
 
-## This chat
+## Chats
 
 | Command | |
 |---|---|
+| `/chat NAME`, `/chat` | Make a new group of you and the agent, linked already, for a second thing to work on; without a name it is called after the agent |
+| `/close` | When you are done with a group: the agent's number leaves it, after asking |
 | `/listen` | Show or change which messages wake the agent in this chat |
 | `/link CODE`, `/link NAME`, `/unlink` | Bind this chat to an agent (by name, for you), or unbind it |
 | `/agents` | Your agents, and which one this chat reaches |
 | `/help`, `/help COMMAND` | The list, or the lines about one command |
+
+Each chat is one conversation, so a second piece of work is a second chat.
+`/chat fix the login page` makes a group with that name, where you start on
+it at once. If your WhatsApp privacy settings do not let the agents' number
+add you, you get a link to join by. A Claude Code agent works in up to three
+chats at the same time; pi and Antigravity agents, and any with a spending
+limit, take one at a time. All of an agent's chats share its files.
+
+Groups named after the work do not say which agent is in them, so there the
+agent's name is shown as the **member tag** beside its messages, and follows
+when you rename the agent. In a group with other people, it appears once you
+`/link` the group.
 
 A message that is only a slash word hermitator does not know, or that
 opens with one of Claude Code's or pi's own commands (`/cost`, `/mcp`),

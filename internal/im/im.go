@@ -112,6 +112,24 @@ type Messenger interface {
 	Typing(ctx context.Context, accountID, chat string, typing bool) error
 	// MarkRead sends a read receipt, where the account wants them.
 	MarkRead(ctx context.Context, accountID, chat, sender, messageID string) error
+	// CreateGroup makes a group of the account and the given phone
+	// numbers, with those numbers as admins.
+	CreateGroup(ctx context.Context, accountID, name string, phones []string) (NewGroup, error)
+	// LeaveGroup takes the account out of a group.
+	LeaveGroup(ctx context.Context, accountID, chat string) error
+	// TagSelf sets the account's member tag in a group, the short text
+	// WhatsApp shows beside its name there; an empty one removes it.
+	TagSelf(ctx context.Context, accountID, chat, tag string) error
+}
+
+// NewGroup is a group CreateGroup made.
+type NewGroup struct {
+	Chat string
+	// Name may be shorter than what was asked for.
+	Name string
+	// Invite is a link to join by, when WhatsApp did not let the account
+	// add someone itself; empty when everyone is in.
+	Invite string
 }
 
 // Quote names a message a reply attaches to, with its text for the

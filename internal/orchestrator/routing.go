@@ -100,6 +100,11 @@ func (m *Manager) HandleMessage(ctx context.Context, msg im.Message) (queued boo
 		return false
 	}
 	msg.Owner = owner
+	if route != nil && msg.IsGroup {
+		if ag, err := m.store.Agent(ctx, agentID); err == nil && !(isCmd && (cmd.Name == "unlink" || cmd.Name == "close")) {
+			m.tagChat(acct, ag, route, msg)
+		}
+	}
 
 	switch {
 	case msg.ReactsTo != "":
@@ -231,6 +236,9 @@ func (m *Manager) link(ctx context.Context, acct *store.Account, msg im.Message,
 		return
 	}
 	m.store.Audit(ctx, acct.UserID, acct.UserID, "route.link", fmt.Sprintf("agent=%s chat=%s", ag.ID, msg.Chat))
+	if msg.IsGroup && !acct.Personal() && !acct.AgentAPI() {
+		m.goBackground(func() { m.setTag(m.ctx, route, ag.Name) })
+	}
 	text := fmt.Sprintf("✅ Linked this chat to *%s* (%s). %s Change that with /listen or on the agent's page; /help lists commands.",
 		ag.Name, harnessName(ag.Harness), describeTriggers(route, ag.Name))
 	if !msg.FromMe && msg.SenderPhone != "" && !m.store.IsOwnerNumber(ctx, acct.UserID, msg.SenderPhone) {
@@ -335,6 +343,11 @@ func (m *Manager) command(ctx context.Context, acct *store.Account, agentID stri
 		m.upgradeCommand(ctx, acct, ag, cmd.Arg, reply)
 	case "restart":
 		m.restartCommand(ctx, acct, ag, cmd.Arg, reply)
+	case "chat":
+		// Not on the account's message queue: WhatsApp can take seconds.
+		m.goBackground(func() { m.chatCommand(m.ctx, acct, ag, msg, cmd.Arg, reply) })
+	case "close":
+		m.goBackground(func() { m.closeCommand(m.ctx, acct, ag, route, msg, cmd.Arg, reply) })
 	case "unlink":
 		m.unlinkCommand(ctx, acct, ag, route, msg, reply)
 	case "sleep":
@@ -466,7 +479,7 @@ func (m *Manager) unlinkCommand(ctx context.Context, acct *store.Account, ag *st
 		reply("This chat is not linked; it reaches *" + ag.Name + "* as the account's fallback agent. Change that in hermitator.")
 		return
 	}
-	m.store.DeleteRoute(ctx, acct.ID, msg.Chat)
+	m.Unlink(ctx, route)
 	m.store.Audit(ctx, acct.UserID, acct.UserID, "route.unlink", fmt.Sprintf("agent=%s chat=%s", ag.ID, msg.Chat))
 	reply("Unlinked this chat from *" + ag.Name + "*.")
 }

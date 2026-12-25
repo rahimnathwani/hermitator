@@ -9,6 +9,7 @@
   </div>
   {{if $d.LinkVia}}
   {{template "link-code" $d}}
+  {{if $a.Routes}}<p class="hint">For a second thing to work on, send <code>/chat NAME</code> in a chat {{$a.Name}} is in already: it makes a new group for the two of you.</p>{{end}}
   {{else if $d.Accounts}}
   <div class="callout">{{icon "info"}}<span class="grow">Codes go to a linked number, and none is linked right now. For an agent you made in WhatsApp, choose which agent answers it instead.</span><a class="button small" href="/accounts">Open WhatsApp</a></div>
   {{else}}

@@ -659,7 +659,7 @@ func (s *Server) deleteRoute(w http.ResponseWriter, r *http.Request, v *viewer) 
 		s.gone(w, r, v)
 		return
 	}
-	s.Store.DeleteRoute(ctx, route.AccountID, route.ChatJID)
+	s.Agents.Unlink(ctx, route)
 	s.audit(r, v, "route.unlink", "agent="+a.ID+" chat="+route.ChatJID)
 	s.back(w, r, "/agents/"+a.ID, a.Name+" no longer answers in "+chatName(route)+".")
 }

@@ -551,6 +551,15 @@ is root in a sandbox shared by all its chats, and `recall --all` and the
 memory file reach across them. Chats that must not share anything need
 separate agents.
 
+`/chat` makes such a chat: `internal/orchestrator/chats.go` has the agents'
+number create a group with the owner and links it, and `/close` leaves one.
+Neither works where the number is the owner's own, or for agents made in
+WhatsApp, which have no groups. One number speaks for every agent, so in a
+group it carries the agent's name as its member tag. whatsmeow has no call
+for that; `internal/gateway/groups.go` sends the protocol message WhatsApp's
+apps do. `routes.tag` is the tag last set, so it is sent again only after
+a rename or a failure, when the next message arrives.
+
 ### Turns side by side
 
 A Claude Code agent runs up to three turns at once (`Config.Parallel`),

@@ -12,6 +12,8 @@ type Command struct {
 var commandAliases = map[string]string{
 	"link":     "link",
 	"unlink":   "unlink",
+	"chat":     "chat",
+	"close":    "close",
 	"sleep":    "sleep",
 	"exit":     "sleep",
 	"stop":     "stop",
@@ -173,7 +175,8 @@ const helpText = `*hermitator commands*
 /switch claude|pi|agy: change harness
 /upgrade: move the agent to the newest image, keeping its files; /upgrade all for all your agents
 
-*This chat*
+*Chats*
+/chat NAME: a new group with this agent, for a second thing to work on; /close leaves it when you are done
 /listen: show or change which messages wake the agent here
 /link CODE or /link NAME: connect this chat to an agent; /agents lists yours
 /unlink: disconnect this chat from the agent

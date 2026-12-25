@@ -168,6 +168,11 @@ type recorder struct {
 	failTexts atomic.Int32
 	notes     atomic.Int32
 	texts     atomic.Int32
+	// failTags is failTexts for member tags. groupErr and invite are how
+	// CreateGroup answers.
+	failTags atomic.Int32
+	groupErr error
+	invite   string
 }
 
 func (r *recorder) add(s sent) {
@@ -214,6 +219,26 @@ func (r *recorder) React(_ context.Context, _, chat, _, _, emoji string) error {
 func (r *recorder) Typing(context.Context, string, string, bool) error { return nil }
 func (r *recorder) MarkRead(_ context.Context, _, chat, _, id string) error {
 	r.add(sent{kind: "read", chat: chat, body: id})
+	return nil
+}
+
+func (r *recorder) CreateGroup(_ context.Context, _, name string, phones []string) (im.NewGroup, error) {
+	if r.groupErr != nil {
+		return im.NewGroup{}, r.groupErr
+	}
+	r.add(sent{kind: "group", chat: "new@g.us", body: name + "|" + strings.Join(phones, "|")})
+	return im.NewGroup{Chat: "new@g.us", Name: name, Invite: r.invite}, nil
+}
+func (r *recorder) LeaveGroup(_ context.Context, _, chat string) error {
+	r.add(sent{kind: "leave", chat: chat})
+	return nil
+}
+func (r *recorder) TagSelf(_ context.Context, _, chat, tag string) error {
+	if r.failTags.Add(-1) >= 0 {
+		return errors.New("not connected")
+	}
+	r.failTags.Store(0)
+	r.add(sent{kind: "tag", chat: chat, body: tag})
 	return nil
 }
 

@@ -28,16 +28,18 @@ type Route struct {
 	OwnerTrigger  string
 	OthersTrigger string
 	// History keeps the chat's messages in a file the agent can search.
-	History   bool
+	History bool
+	// Tag is the member tag last set on the account in this group.
+	Tag       string
 	CreatedAt time.Time
 }
 
-const routeColumns = `account_id, chat_jid, chat_name, agent_id, owner_trigger, others_trigger, history, created_at`
+const routeColumns = `account_id, chat_jid, chat_name, agent_id, owner_trigger, others_trigger, history, tag, created_at`
 
 func scanRoute(row interface{ Scan(...any) error }) (*Route, error) {
 	var r Route
 	var created string
-	if err := row.Scan(&r.AccountID, &r.ChatJID, &r.ChatName, &r.AgentID, &r.OwnerTrigger, &r.OthersTrigger, &r.History, &created); err != nil {
+	if err := row.Scan(&r.AccountID, &r.ChatJID, &r.ChatName, &r.AgentID, &r.OwnerTrigger, &r.OthersTrigger, &r.History, &r.Tag, &created); err != nil {
 		return nil, one(err)
 	}
 	r.CreatedAt = parseTS(created)
@@ -45,7 +47,8 @@ func scanRoute(row interface{ Scan(...any) error }) (*Route, error) {
 }
 
 // PutRoute binds a chat to an agent, replacing any previous binding.
-// Messages held for a previous agent are dropped.
+// Messages held for a previous agent are dropped. The tag stays: it is
+// still what the group shows.
 func (s *Store) PutRoute(ctx context.Context, r *Route) error {
 	r.CreatedAt = time.Now()
 	if r.OwnerTrigger == "" {
@@ -63,12 +66,12 @@ func (s *Store) PutRoute(ctx context.Context, r *Route) error {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO routes (`+routeColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO routes (`+routeColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (account_id, chat_jid) DO UPDATE SET
 			chat_name = excluded.chat_name, agent_id = excluded.agent_id,
 			owner_trigger = excluded.owner_trigger, others_trigger = excluded.others_trigger,
 			created_at = excluded.created_at`,
-		r.AccountID, r.ChatJID, r.ChatName, r.AgentID, r.OwnerTrigger, r.OthersTrigger, r.History, ts(r.CreatedAt)); err != nil {
+		r.AccountID, r.ChatJID, r.ChatName, r.AgentID, r.OwnerTrigger, r.OthersTrigger, r.History, r.Tag, ts(r.CreatedAt)); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -149,6 +152,11 @@ func (s *Store) ConsumeLinkCode(ctx context.Context, code string) (string, error
 		return "", err
 	}
 	return agentID, tx.Commit()
+}
+
+// SetRouteTag records the member tag the account now has in a chat.
+func (s *Store) SetRouteTag(ctx context.Context, accountID, chatJID, tag string) error {
+	return affected(s.db.ExecContext(ctx, `UPDATE routes SET tag = ? WHERE account_id = ? AND chat_jid = ?`, tag, accountID, chatJID))
 }
 
 // SetRouteHistory turns a chat's history file on or off.
