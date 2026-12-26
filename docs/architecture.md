@@ -51,6 +51,40 @@ piper/                   voice for spoken replies, when installed
 
 ## Sandboxes
 
+### Why gVisor
+
+The main alternative is a small virtual machine per agent, such as
+Firecracker. It has not been built or measured here; the comparison rests on
+how the two work. gVisor fits better for these reasons:
+
+- **Files are plain host directories.** Jobs, attachments and replies cross
+  in bind-mounted directories, and an agent's changes are an OverlayFS layer
+  the host can read. Firecracker gives a guest block devices and has no way
+  to share a live host directory, so all of that would need disk images and
+  a channel of its own.
+- **It runs on any Linux server.** The systrap platform needs no KVM, which
+  many cheap cloud servers do not offer.
+- **Memory follows use.** A sandbox takes what its programs take, and a
+  checkpoint is about that size. A virtual machine is given a fixed amount,
+  does not readily hand back what it has used, and its snapshot covers all
+  of its memory unless trimmed.
+- **There is less to look after.** One program, `runsc`, rather than a guest
+  kernel, disk images and a VM's networking.
+
+What it costs:
+
+- **Isolation.** A virtual machine is generally considered the stronger
+  barrier.
+- **Speed and compatibility.** Work on many small files, such as
+  `npm install`, is slower, and some Linux features are missing.
+- **Sleep has surprises.** Restoring kills what `runsc exec` started, hence
+  the spool below, and a gVisor upgrade can break sleep without an error,
+  hence the check in `hermitator doctor`. A virtual machine is frozen whole.
+
+This suits agents that belong to people who trust each other. Opening an
+installation to strangers, or agents needing kernel features gVisor lacks,
+would be reasons to look at virtual machines again.
+
 ### States
 
 An agent's sandbox is **stopped** (no processes), **running**, or
