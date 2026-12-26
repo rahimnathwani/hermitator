@@ -866,7 +866,9 @@ current image stays current and the updater reports a failed build.
 build) it asks npm and PyPI for the releases `deploy/bump-image.sh` would
 choose: the newest that have been out for eight days, never older than
 the pins in the installed `image/Containerfile` or the current image's,
-with Python's and Node's Playwright on the same minor version. If any
+with Python's and Node's Playwright on the same minor version. That
+usually means one Chromium build for both; when a patch release moves to a
+new one, as 1.66.1 did, the image carries both until they meet again. If any
 package pin differs from the current image's `VERSIONS`, it runs
 build-image.sh with them as `--build-arg`s. Their dependencies are
 resolved as of a week ago (`RELEASED_BEFORE`): a day later than the pins,

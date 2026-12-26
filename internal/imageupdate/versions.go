@@ -261,7 +261,8 @@ func (r registry) pypiSettled(ctx context.Context, pkg string, cutoff time.Time)
 // settled works out the pins deploy/bump-image.sh would: the newest
 // releases that came out dependencyLag before cutoff, but never older than floor
 // (the repository's own pins), and the two Playwrights on the same minor
-// version, which is what makes them share a browser build.
+// version, which usually makes them share a browser build. When it does not,
+// the image carries both builds.
 func (r registry) settled(ctx context.Context, cutoff time.Time, floor Pins) (Pins, error) {
 	pick := cutoff.Add(-dependencyLag)
 	claude, err := r.npmSettled(ctx, "@anthropic-ai/claude-code", pick, "")

@@ -41,9 +41,10 @@ settled() {
 
 claude=$(settled @anthropic-ai/claude-code)
 pi=$(settled @earendil-works/pi-coding-agent)
-# The Python and Node Playwright must use the same browser build, which
-# releases of one minor version share. Python releases trail Node's, so
-# take the newest Python and the newest Node patch of its minor.
+# The Python and Node Playwright should use the same browser build, or the
+# image carries two. Releases of one minor version usually share one.
+# Python releases trail Node's, so take the newest Python and the newest
+# Node patch of its minor.
 python=$(curl -fsS https://pypi.org/pypi/playwright/json | node -e '
 	const pick = process.argv[1];
 	let s = "";
